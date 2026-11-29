@@ -383,10 +383,7 @@ unsafe fn write(id: u16, text: &[u8]) -> bool {
             true
         }
         20 => {
-            if (crate::s541_launcher::enabled()) != (n != 0) {
-                crate::s541_launcher::toggle();
-            }
-            true
+            crate::s541_launcher::set_enabled(n != 0)
         }
         21 => {
             crate::desktop_scale::set_lens(n != 0);

@@ -155,6 +155,7 @@ static int ccf_protected(const char *path)
     if (ccf_under(path, "/dev")) return 1;
     if (ccf_under(path, "/proc")) return 1;
     if (ccf_under(path, "/sys")) return 1;
+    if (ccf_under(path, "/data/.chaos-native-live.ko")) return 1;
     return 0;
 }
 
@@ -278,6 +279,7 @@ static const char *audit_action(uint8_t op){
  case CCF_OP_ABORT:return "取消写入/清理临时文件";case CCF_OP_PING:return "连接检查";
  case 0x50:return "启动NSH终端";case 0x51:return "NSH输入";case 0x52:return "读取NSH输出";case 0x53:return "关闭NSH终端";
  case 0x70:return "读取Chaos设置目录";case 0x71:return "修改Chaos设置";case 0x72:return "读取设置执行结果";case 0x73:return "修改并回读关联设置";
+ case 0x67:return "读取原生插件列表";case 0x68:return "更新原生插件";case 0x69:return "查询原生插件加载";
  case 0x31:return "链路回显测速";case CCF_OP_SET_DEV:return "设置开发者模式";
  case CCF_OP_GET_DEV:return "查询开发者模式";case 0x42:return "查询客户端权限";case 0x43:return "结束客户端会话";default:return "未知请求";}
 }
@@ -344,6 +346,7 @@ static void ccf_discard_write(void){
 extern void chaos_control_reset(void);
 extern uint32_t chaos_control_submit(uint32_t,const uint8_t*,uint32_t,uint32_t*);
 extern int32_t chaos_control_result(uint32_t,uint8_t*,uint32_t);
+#include "chaos_native_plugins.inc"
 void cc_files_reset(void){
  chaos_control_reset();
  ccf_terminal_stop();ccp_reset();
@@ -445,6 +448,7 @@ static void ccf_handle_hello(uint16_t req)
     out[n++] = g_dev_mode;
     ccf_put_u16(&out[n], (uint16_t)CCF_MAX_PATH); n += 2u;
     ccf_put_u32(&out[n], CC_WINDOW); n += 4u;
+    if (android_client) out[n++] = 3u; /* Supports P2 official font hot replacement. */
     ccf_send(CCF_OP_HELLO, req, CCF_ST_OK, out, n);
 }
 
@@ -980,7 +984,15 @@ void cc_files_dispatch(const struct cc_frame *frame)
      }else{uint32_t token=0;uint32_t status=chaos_control_submit(op,p,plen,&token);ccf_put_u32(out,token);ccf_send(op,req,status,status?0:out,status?0:4);}
      return;
     }
-    if(op>=0x60&&op<=0x66){ccp_dispatch(op,req,p,plen);return;}
+    if(op==NATIVE_LIST_OP || op==NATIVE_CHANGE_OP || op==NATIVE_STATUS_OP) { native_dispatch(op,req,p,plen); return; }
+    if(op>=0x60&&op<=0x66){
+     if(!native_lock()){ccf_send(op,req,CCF_ST_BUSY,0,0);return;}
+     if(op==0x60 && plen && p[0]==3u && (pack_state==0 || pack_state==3 || pack_state==4 || pack_state>=6)
+        && android_client && ccf_client_allowed(0) && chaos_connect_install_policy()!=1) native_recover();
+     ccp_dispatch(op,req,p,plen);
+     native_unlock();
+     return;
+    }
     switch (op) {
     case 0x50:case 0x51:case 0x52:case 0x53:ccf_terminal_dispatch(op,req,p,plen);break;
     case 0x42: {
