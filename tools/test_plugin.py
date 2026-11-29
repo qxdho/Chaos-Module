@@ -20,7 +20,7 @@ TESTS = ROOT / "supervisor" / "tests"
 HARNESSES = [
     ("plugin_host_harness.rs", "宿主约定"),
     ("plugin_vm_core_harness.rs", "字节码 VM"),
-    ("font_hot_harness.rs", "字体热替换与停用恢复"),
+    ("font_hot_harness.rs", "内置字体热替换与原字体恢复"),
 ]
 
 

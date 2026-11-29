@@ -5,7 +5,6 @@ use crate::connect_permission as permission;
 
 pub(crate) struct ConnectPage;
 pub(crate) static PAGE: ConnectPage = ConnectPage;
-const LOG_HELP: &[u8] = "操作日志仅保存在内存，重启后清空。\0".as_bytes();
 unsafe fn toggle() { crate::bridge_cfg::toggle(); }
 static ENABLED: ToggleDef = ToggleDef {
     get: crate::bridge_cfg::enabled, toggle, status: None,
@@ -17,9 +16,7 @@ static ROWS: &[RowModel] = &[
     RowModel::display_sub("授权状态\0".as_bytes(),RowSub::Dyn(authorization_text)),
     RowModel::action("发起蓝牙配对\0".as_bytes(),crate::connect_radio::start,0,None),
     RowModel::nav("权限设置\0".as_bytes(), Pid::ConnectPermissions as u32),
-    RowModel::nav("ChaosConnect日志\0".as_bytes(), Pid::ConnectLog as u32),
     RowModel::note("支持Android ChaosConnect及配套插件。Android与插件均可独立设置连接确认和操作权限。\0".as_bytes()),
-    RowModel::note(LOG_HELP),
 ];
 unsafe fn connection_text()->*const u8{
     if !crate::bridge_cfg::enabled(){"已停用\0".as_ptr()}
@@ -45,13 +42,6 @@ unsafe fn authorization_text()->*const u8{
 static mut LAST:u32=u32::MAX;
 impl MenuSpec for ConnectPage {
     fn rows(&self) -> &'static [RowModel] { ROWS }
-    fn row_visible(&self, row: &RowModel) -> bool {
-        match row.kind {
-            kit::RowKind::Nav(pid) if pid == Pid::ConnectLog as u32 => crate::connect_log::workspace().is_some(),
-            kit::RowKind::Note if row.label == LOG_HELP => crate::connect_log::workspace().is_some(),
-            _ => true,
-        }
-    }
 }
 impl Page for ConnectPage {
     fn on_enter(&self){unsafe{permission::load();}}

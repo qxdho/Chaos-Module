@@ -6,6 +6,31 @@ use crate::page::kit::{MenuSpec, RowKind, RowModel, RowSub, ToggleDef};
 
 pub(crate) struct SettingsPage;
 
+pub(crate) struct LogsPage;
+pub(super) static PAGE_LOGS: LogsPage = LogsPage;
+
+static LOG_ROWS: &[RowModel] = &[
+    RowModel::nav("系统日志\0".as_bytes(), Pid::LogLevel as u32),
+    RowModel::nav("Connect 日志\0".as_bytes(), Pid::ConnectLog as u32),
+    RowModel::note("Connect 操作记录保存在内存中，重启后清空。\0".as_bytes()),
+];
+
+impl MenuSpec for LogsPage {
+    fn rows(&self) -> &'static [RowModel] { LOG_ROWS }
+}
+
+impl Page for LogsPage {
+    fn fill_title(&self, buf: *mut u8) {
+        unsafe { put_str(buf, "日志\0".as_bytes()); }
+    }
+    fn render(&self, ctx: &PageCtx) -> PageResult {
+        unsafe { frame::build(self, ctx, ctx.title) }
+    }
+    fn on_click(&self, idx: usize) {
+        unsafe { kit::menu_click(self, idx) }
+    }
+}
+
 pub(crate) struct LogLevelPage;
 pub(super) static PAGE_LOG_LEVEL: LogLevelPage = LogLevelPage;
 
@@ -50,7 +75,7 @@ impl MenuSpec for LogLevelPage {
 }
 impl Page for LogLevelPage {
     fn fill_title(&self, buf: *mut u8) {
-        unsafe { put_str(buf, "日志级别设置\0".as_bytes()); }
+        unsafe { put_str(buf, "系统日志\0".as_bytes()); }
     }
     fn render(&self, ctx: &PageCtx) -> PageResult {
         unsafe { frame::build(self, ctx, ctx.title) }
@@ -319,7 +344,7 @@ static SETTINGS_ROWS: &[RowModel] = &[
     RowModel::nav("系统关于页面修改\0".as_bytes(), Pid::AboutMod as u32),
     RowModel::section("存储与维护\0".as_bytes()),
     RowModel::nav("缓存清理\0".as_bytes(), Pid::Cache as u32),
-    RowModel::nav("日志级别设置\0".as_bytes(), Pid::LogLevel as u32),
+    RowModel::nav("日志\0".as_bytes(), Pid::Logs as u32),
     RowModel::nav("恢复fetch支持\0".as_bytes(), Pid::Fetch as u32),
     RowModel { label: "管理原生插件\0".as_bytes(), sub: RowSub::None,
                kind: RowKind::Fn(crate::page::plugin_list::open_native), trailing: 0, refresh: None },

@@ -4,5 +4,7 @@
 #endif
 #define PLUGIN_PAGE_CALLBACK s541_mount
 #define PLUGIN_FEATURE_CALLBACK s541_feature
-#define PLUGIN_VERSION "1.0.1"
+#ifndef PLUGIN_VERSION
+#define PLUGIN_VERSION "1.0.2"
+#endif
 #include "../native_sdk/module.inc"

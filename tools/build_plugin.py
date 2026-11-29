@@ -180,9 +180,12 @@ def main() -> None:
     ap.add_argument("--slot", type=int, default=0, help="插件槽位号 0..31")
     ap.add_argument("--id", help="启用按插件 ID 查找节点的 ABI 2")
     ap.add_argument("--archive", type=Path, help="链接包含功能实现的 ARM 静态库")
+    ap.add_argument("--version", help="插件发布版本，与 plugin.cfg 一致")
     ap.add_argument("--target", default=os.environ.get("CHAOS_FIRMWARE", "10p-3.101.043"))
     ap.add_argument("--out", default=None, help="输出路径，默认 <源目录>/plugin.ko")
     args = ap.parse_args()
+    if args.version is not None and not re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){1,2}", args.version):
+        raise SystemExit("无效插件版本")
 
     src = Path(args.source).resolve()
     if not src.exists():
@@ -215,6 +218,8 @@ def main() -> None:
     ]
     if args.id is not None:
         flags.append(f'-DPLUGIN_ID="{args.id}"')
+    if args.version is not None:
+        flags.append(f'-DPLUGIN_VERSION="{args.version}"')
 
     print(f"编译 {src.name} (slot={args.slot})")
     run([clang, *flags, "-c", str(src), "-o", str(obj)])

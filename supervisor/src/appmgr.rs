@@ -114,54 +114,17 @@ struct Workspace {
 
 #[cfg(target_arch = "arm")]
 const _: () = assert!(core::mem::size_of::<Workspace>() == 90_552);
-#[cfg(target_arch = "arm")]
-static PROVIDER: crate::plugin_workspace::Provider<Workspace> =
-    crate::plugin_workspace::Provider::new(b"app-manager", 0x414D_0001);
-#[cfg(not(target_arch = "arm"))]
 static mut HOST_WORKSPACE: Workspace = unsafe { core::mem::zeroed() };
 static mut COMPATIBILITY_WORKSPACE: *mut Workspace = core::ptr::null_mut();
 
-pub(crate) fn enabled() -> bool {
-    #[cfg(target_arch = "arm")]
-    { PROVIDER.get().is_some() }
-    #[cfg(not(target_arch = "arm"))]
-    { true }
-}
+pub(crate) fn enabled() -> bool { true }
 
-/// All callers are on the UI owner. Page handlers require an attached module,
-/// and legacy hidden-app maintenance acquires a temporary workspace first.
 #[inline(always)]
 unsafe fn storage() -> *mut Workspace {
     if !COMPATIBILITY_WORKSPACE.is_null() {
         return COMPATIBILITY_WORKSPACE;
     }
-    #[cfg(target_arch = "arm")]
-    { PROVIDER.get().map_or(core::ptr::null_mut(), |state| state.as_ptr()) }
-    #[cfg(not(target_arch = "arm"))]
-    { core::ptr::addr_of_mut!(HOST_WORKSPACE) }
-}
-
-#[cfg(target_arch = "arm")]
-pub(crate) unsafe fn sync_provider() {
-    let Some(old) = PROVIDER.sync() else { return; };
-    if let Some(old) = old {
-        // The mode selection is already on disk. Finish its migration even
-        // when a user disables the plugin before the next page tick.
-        COMPATIBILITY_WORKSPACE = old.as_ptr();
-        if mode_pending() { do_mode_apply(); }
-        detail::clear_pending();
-        COMPATIBILITY_WORKSPACE = core::ptr::null_mut();
-        REQ_OP = 0;
-        REQ_BATCH = 0;
-        REQ_EXCL = 0;
-        REQ_REAPPLY = 0;
-        MSG_KEEP = 0;
-        UI_ROWS = 0;
-    }
-    invalidate();
-    for page in [crate::page::Pid::Home, crate::page::Pid::AppMgr, crate::page::Pid::Detail, crate::page::Pid::Batch] {
-        if crate::page_is_live(page as usize) { crate::render_req(page as u32); }
-    }
+    core::ptr::addr_of_mut!(HOST_WORKSPACE)
 }
 
 static mut APPLY_LABEL: [u8; 48] = [0; 48];

@@ -95,6 +95,7 @@ pub(crate) enum Pid {
     /// 属于插件自己的页面，而这一页是宿主提供的"插件索引"，两者生命周期不同
     /// （插件卸载后这一页仍然要能打开、能显示剩余插件）。
     PluginList = 63,
+    Logs = 64,
 }
 
 /// 注册表: 一行 = (Pid 变体, 页名 static, 页实例)。行序就是页号, 顺序不许变。
@@ -203,4 +204,5 @@ pages! {
     GyroPointer = 61, PAGE_GYRO_POINTER, super::gyro_pointer::PAGE;
     ShotPreview = 62, PAGE_SHOT_PREVIEW, capture::PAGE_PREVIEW;
     PluginList = 63, PAGE_PLUGIN_LIST, super::plugin_list::PAGE;
+    Logs = 64, PAGE_LOGS_MENU, settings::PAGE_LOGS;
 }

@@ -1,4 +1,4 @@
-//! Optional font hot replacement and rollback against a fixed-address font manager.
+//! Built-in font hot replacement and rollback against a fixed-address font manager.
 #![allow(dead_code, static_mut_refs)]
 
 use core::ptr;
@@ -26,45 +26,14 @@ mod fw_api {
 
 mod font_apply {
     pub fn quiet() -> bool { true }
-    pub fn cch_n() -> u32 { 1 }
+    pub static mut CUSTOM: bool = false;
+    pub fn cch_n() -> u32 { unsafe { CUSTOM as u32 } }
     pub fn cch_face_for_size(size: u32) -> u32 {
         assert_eq!(size, 24);
         super::CUSTOM_WRAPPER
     }
     pub fn ensure_face_for_size(_: u32) -> u32 { unreachable!() }
     pub fn hot_build_reset() {}
-}
-
-mod plugin_workspace {
-    use core::ptr::NonNull;
-    use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-    pub static ENABLED: AtomicBool = AtomicBool::new(false);
-
-    pub struct Provider<T> { current: AtomicPtr<T> }
-    impl<T> Provider<T> {
-        pub const fn new(id: &[u8], abi: u32) -> Self {
-            assert!(id.len() == 8 && abi == 0x4648_0001);
-            Self { current: AtomicPtr::new(core::ptr::null_mut()) }
-        }
-        pub fn get(&self) -> Option<NonNull<T>> {
-            NonNull::new(self.current.load(Ordering::Acquire))
-        }
-        pub unsafe fn sync(&self) -> Option<Option<NonNull<T>>> {
-            match (ENABLED.load(Ordering::Acquire), self.get()) {
-                (true, None) => {
-                    let data = std::alloc::alloc_zeroed(std::alloc::Layout::new::<T>()).cast::<T>();
-                    assert!(!data.is_null());
-                    self.current.store(data, Ordering::Release);
-                    Some(None)
-                }
-                (false, Some(old)) => {
-                    self.current.store(core::ptr::null_mut(), Ordering::Release);
-                    Some(Some(old))
-                }
-                _ => None,
-            }
-        }
-    }
 }
 
 #[path = "../src/font_hot.rs"]
@@ -107,7 +76,6 @@ unsafe fn bytes(address: u32, count: usize) -> &'static [u32] {
 unsafe fn frames() { for _ in 0..20 { font_hot::tick(); } }
 
 fn main() {
-    use core::sync::atomic::Ordering;
     unsafe {
         map();
         put(MANAGER_SLOT, FONT_MANAGER);
@@ -129,16 +97,15 @@ fn main() {
 
         frames();
         assert_eq!(bytes(STOCK_FACE, 7), original);
-        plugin_workspace::ENABLED.store(true, Ordering::Release);
-        font_hot::sync_provider();
+        font_apply::CUSTOM = true;
         frames();
         assert_eq!(bytes(STOCK_FACE, 7), custom);
         assert_eq!(bytes(STOCK_WRAPPER, 7), custom);
         frames();
 
         put(MANAGER_SLOT, 0);
-        plugin_workspace::ENABLED.store(false, Ordering::Release);
-        font_hot::sync_provider();
+        font_apply::CUSTOM = false;
+        font_hot::revert_all();
         assert!(font_hot::restore_pending());
         frames();
         assert_eq!(bytes(STOCK_WRAPPER, 7), custom);
@@ -150,5 +117,5 @@ fn main() {
         frames();
         assert_eq!(bytes(STOCK_WRAPPER, 7), original);
     }
-    println!("PASS optional font hot replacement, deferred rollback, and original stock font restored");
+    println!("PASS built-in font hot replacement, deferred rollback, and original stock font restored");
 }

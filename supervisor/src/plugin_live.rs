@@ -42,19 +42,20 @@ const fn hex_digest(text: &[u8; 64]) -> [u8; 32] {
 }
 
 // ELF payloads of the first-party releases bundled in Chaos Sync for .043.
+#[cfg(not(chaos_release_catalog))]
 const OFFICIAL: &[OfficialModule] = &[
     OfficialModule { id: b"blur-buffers", version: b"1.0.0", size: 2532, digest: hex_digest(b"a4383d9802df75779978553d78ff6a42daa3df346fef4ad4eb920c93eb4a082a") },
     OfficialModule { id: b"cc-atlas", version: b"1.0.0", size: 2528, digest: hex_digest(b"4f4f1f403ffb7b12cf5c18fddbabcb4522d3fde1874bc5ff4fa4ede716cd98c5") },
     OfficialModule { id: b"floatingball", version: b"1.0.0", size: 210096, digest: hex_digest(b"655f74c63b601453b42eb0859cc46bc34babb203cc97290765f73bdff5d309e9") },
     OfficialModule { id: b"s541launcher", version: b"1.0.1", size: 129216, digest: hex_digest(b"a179c3f631674c50cea54a13b60241b721560917e8566fd1afa00ca6730d7b6f") },
-    OfficialModule { id: b"connect-log", version: b"1.0.0", size: 2540, digest: hex_digest(b"cac08cfd28bf242a7777a18e29a8d4061715a668ce77e371e4717ba322eba473") },
-    OfficialModule { id: b"font-hot", version: b"1.0.0", size: 2532, digest: hex_digest(b"2cf3675ec1db1784422b8db6bfaf55abd7362e8100a3602b02d96457fd73d1b0") },
     OfficialModule { id: b"file-manager", version: b"1.0.0", size: 2536, digest: hex_digest(b"b82d00d0871bedcf37e94d8751fe5ca97ea25e6bd2048232c52c6e537f001b27") },
-    OfficialModule { id: b"icon-animation", version: b"1.0.0", size: 2540, digest: hex_digest(b"51cda9d3cfa05f022dbacfe6de9d4fb31f820562e20545202d8236c945eb38f3") },
-    OfficialModule { id: b"app-manager", version: b"1.0.0", size: 2536, digest: hex_digest(b"6b7f5fda0e80b91ff0d43f70f3b65d419600e4d453c0a4deadec8578db9e20ab") },
     OfficialModule { id: b"nsh-terminal", version: b"1.0.0", size: 2536, digest: hex_digest(b"b885686c67742a0abb42037d10f4cd224143e9a659481367f3a15d11b239e1d6") },
     OfficialModule { id: b"bluetooth-pan", version: b"1.0.0", size: 2540, digest: hex_digest(b"53e29fc09ba7baf35423f9594057a10bddb4cedb40da36c0ac5ae14747d44be7") },
 ];
+
+#[cfg(chaos_release_catalog)]
+include!(concat!(env!("OUT_DIR"), "/official_plugins.rs"));
+const _: () = assert!(OFFICIAL.len() <= 32);
 
 static JOB: [AtomicU8; PLUGIN_MAX] = [const { AtomicU8::new(IDLE) }; PLUGIN_MAX];
 static EXPECTED: [AtomicU8; PLUGIN_MAX] = [const { AtomicU8::new(0) }; PLUGIN_MAX];

@@ -219,13 +219,13 @@ unsafe fn log_page_load(workspace: *mut Workspace) {
 
 impl Page for LogPage {
     fn fill_title(&self, buf: *mut u8) {
-        unsafe { put_str(buf, "连接日志\0".as_bytes()); }
+        unsafe { put_str(buf, "Connect 日志\0".as_bytes()); }
     }
     fn render(&self, ctx: &PageCtx) -> PageResult {
         unsafe {
             let Some(workspace) = connect_log::workspace() else {
                 crate::page::kit::section::note_label(ctx.content, ctx.title,
-                    "请在同步器「官方插件」中安装或启用连接日志。\0".as_bytes());
+                    "连接日志暂不可用。\0".as_bytes());
                 return Ok(());
             };
             let workspace = workspace.as_ptr();

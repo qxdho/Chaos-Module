@@ -26,6 +26,7 @@ jobs:
 
       - name: Test firmware bindings and build cache identity
         run: |
+          python3 tools/test_plugin_release.py
           python3 tools/test_firmware_symbols.py
           python3 tools/test_build.py
 
@@ -79,13 +80,20 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq llvm fonts-noto-cjk > /dev/null
           python3 -m pip install --quiet pillow
-          python3 tools/build.py --firmware "$CHAOS_FIRMWARE"
+          python3 tools/build_plugin_release.py --out dist/official-release
 
       - name: Upload supervisor module
         uses: actions/upload-artifact@v4
         with:
           name: chaos_sup-10p-3.101.043
           path: dist/10p-3.101.043/chaos_sup.ko
+          if-no-files-found: error
+
+      - name: Upload paired official plugin release
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-official-plugin-release-10p-3.101.043
+          path: dist/official-release/
           if-no-files-found: error
 
       - name: Upload installer container

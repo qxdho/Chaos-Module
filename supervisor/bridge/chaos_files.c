@@ -448,7 +448,7 @@ static void ccf_handle_hello(uint16_t req)
     out[n++] = g_dev_mode;
     ccf_put_u16(&out[n], (uint16_t)CCF_MAX_PATH); n += 2u;
     ccf_put_u32(&out[n], CC_WINDOW); n += 4u;
-    if (android_client) out[n++] = 3u; /* Supports P2 official font hot replacement. */
+    if (android_client) out[n++] = 2u; /* Legacy P1 catalog compatibility; fonts are built in. */
     ccf_send(CCF_OP_HELLO, req, CCF_ST_OK, out, n);
 }
 

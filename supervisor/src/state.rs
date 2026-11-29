@@ -237,9 +237,10 @@ pub static PAGE_FLOATING_BALL_ACTION: [u8; 9] = *b"dotacts0\0";
 pub static PAGE_GYRO_POINTER: [u8; 12] = *b"gyropointer\0";
 /// 插件分页列表页（设置页「更多插件…」的落点）。固件要求页名非空且互异。
 pub static PAGE_PLUGIN_LIST: [u8; 11] = *b"pluginlist\0";
+pub static PAGE_LOGS_MENU: [u8; 10] = *b"logs_menu\0";
 
 pub static PAGE_SHOT_PREVIEW: [u8; 12] = *b"shotpreview\0";
-pub const PAGE_COUNT: usize = 64;                   // 内置注册页数(页0..页63)
+pub const PAGE_COUNT: usize = 65;                   // 内置注册页数(页0..页64)
 /// 插件页槽位。固件只在注册时一次性接收全部描述符, 装插件时再补注册
 /// 会和已有的 notify 链抢状态, 所以这里启动时就把槽位一起交上去,
 /// 插件页号固定占 PAGE_COUNT..PAGE_COUNT+PLUGIN_PAGE_SLOTS。
@@ -273,8 +274,8 @@ pub const MAX_PID: usize = PAGE_COUNT - 1;          // 页号上界, 所有 pid 
 pub const PLUGIN_LIST_PID: u32 = 63;
 
 const _: () = assert!(
-    PLUGIN_LIST_PID as usize == PAGE_COUNT - 1,
-    "PLUGIN_LIST_PID 必须是最后一个内置页号（registry 里 PluginList 的取值）"
+    PLUGIN_LIST_PID == crate::page::Pid::PluginList as u32,
+    "PLUGIN_LIST_PID 必须与插件管理页一致"
 );
 pub static mut DESC: [u32; TOTAL_PAGES * 29] = [0; TOTAL_PAGES * 29]; // 116B/页
 

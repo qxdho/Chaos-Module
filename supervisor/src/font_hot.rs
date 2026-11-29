@@ -108,6 +108,7 @@ static mut FH_MW: u32 = 0;      // 最近一轮匹配记录的 wrapper 总数
 static mut FH_TICK: u32 = 0;    // 拍计数(20 拍一轮)
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Backup {
     record: u32,
     original: [u32; BODY_WORDS],
@@ -120,18 +121,12 @@ struct Workspace {
 }
 
 const _: () = assert!(core::mem::size_of::<Workspace>() == 7_172);
-static PROVIDER: crate::plugin_workspace::Provider<Workspace> =
-    crate::plugin_workspace::Provider::new(b"font-hot", 0x4648_0001);
-// The old table stays mapped until the original font can be restored.
-static mut RESTORE: *mut Workspace = core::ptr::null_mut();
+static mut WORKSPACE: Workspace = Workspace {
+    count: 0, backups: [Backup { record: 0, original: [0; BODY_WORDS] }; SW_CAP],
+};
+static mut RESTORE: bool = false;
 
-pub(crate) unsafe fn sync_provider() {
-    if let Some(Some(mut old)) = PROVIDER.sync() {
-        if !restore(old.as_mut()) { RESTORE = old.as_ptr(); }
-    }
-}
-
-pub(crate) unsafe fn restore_pending() -> bool { !RESTORE.is_null() }
+pub(crate) unsafe fn restore_pending() -> bool { RESTORE }
 
 /// 串前缀比较(带 plausible 门, 假指针当不匹配)
 // ---------------------------------------------------------------------------
@@ -296,26 +291,23 @@ unsafe fn sweep(workspace: &mut Workspace) {
 
 /// 全局 50ms 拍(watchface 调): 20 拍一轮热替换扫描, quiet 门(分拍建脸不跑才动管理器)。
 pub(crate) unsafe fn tick() {
-    if let Some(mut retired) = core::ptr::NonNull::new(RESTORE) {
-        if !restore(retired.as_mut()) { return; }
-        RESTORE = core::ptr::null_mut();
+    if RESTORE {
+        if !restore(&mut *core::ptr::addr_of_mut!(WORKSPACE)) { return; }
+        RESTORE = false;
     }
-    let Some(mut workspace) = PROVIDER.get() else { return; };
-    if !crate::fw_api::screen_is_on() { return; }
+    if !crate::fw_api::screen_is_on() || font_apply::cch_n() == 0 { return; }
     let t = st_rd!(FH_TICK).wrapping_add(1);
     st_wr!(FH_TICK, t);
     if t % 20 != 0 { return; }
     if !font_apply::quiet() { return; }
-    sweep(workspace.as_mut());
+    sweep(&mut *core::ptr::addr_of_mut!(WORKSPACE));
 }
 
 /// 恢复全部热替换(删"在用中的字体"前必调, 与 font_apply::request_revert 同拍;
 /// 之后台账清零, sweep 自然不再换)。恢复后, 之后任何字体切换/重应用由 sweep
 /// 按新台账重新换。
 pub(crate) unsafe fn revert_all() {
-    if let Some(mut workspace) = PROVIDER.get() {
-        if !restore(workspace.as_mut()) { RESTORE = workspace.as_ptr(); }
-    }
+    RESTORE = !restore(&mut *core::ptr::addr_of_mut!(WORKSPACE));
 }
 
 unsafe fn restore(workspace: &mut Workspace) -> bool {
@@ -403,5 +395,5 @@ pub(crate) unsafe fn probe_run() {
 pub(crate) unsafe fn readout() -> (u32, u32, u32, u32, u32, u32) {
     (st_rd!(FH_ST), font_apply::cch_n(),
      st_rd!(FH_MT), st_rd!(FH_MW),
-     PROVIDER.get().map_or(0, |workspace| workspace.as_ref().count), st_rd!(FH_ERR))
+     st_rd!(WORKSPACE.count), st_rd!(FH_ERR))
 }

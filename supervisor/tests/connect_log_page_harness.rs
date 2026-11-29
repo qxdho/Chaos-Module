@@ -129,7 +129,7 @@ fn open_log_page_stops_dispatching_when_its_provider_is_removed() {
     log_page::PAGE.on_click(1);
     log_page::PAGE.on_click(1);
     with(|u| {
-        assert!(u.text.contains("安装或启用连接日志"));
+        assert!(u.text.contains("连接日志暂不可用"));
         assert_eq!(u.clears, 0);
         assert_eq!(u.height, 0);
     });

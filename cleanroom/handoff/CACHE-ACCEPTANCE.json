@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "status": "draft-unreviewed",
+  "kind": "product-contract-cases-not-recorded-device-results",
+  "cases": [
+    {"id":"CC-A01","requirements":["CC-01","CC-02"],"setup":"All four permitted roots exist and are empty.","action":"Scan.","expect":"Complete zero counts; no write or delete calls."},
+    {"id":"CC-A02","requirements":["CC-02","CC-04"],"setup":"Two ordinary cache files have sizes 5 and 7 bytes, with one in a child directory.","action":"Scan.","expect":"Two files, 12 bytes; no mutation."},
+    {"id":"CC-A03","requirements":["CC-03"],"setup":"One eligible file exists; no confirmation is supplied.","action":"Request cleanup.","expect":"Rejected without deletion."},
+    {"id":"CC-A04","requirements":["CC-01","CC-04","CC-06"],"setup":"Two eligible files of sizes 5 and 7 bytes; all operations succeed.","action":"Confirmed cleanup.","expect":"Two successful file removals and 12 known bytes; four roots remain."},
+    {"id":"CC-A05","requirements":["CC-04"],"setup":"A permitted directory contains a link pointing outside it and an unknown node type.","action":"Scan and confirmed cleanup.","expect":"Neither node is opened, followed or deleted; outside data remains untouched."},
+    {"id":"CC-A06","requirements":["CC-05"],"setup":"Integration marks one completed recording and one pending recording as protected; an ordinary log is unprotected.","action":"Confirmed cleanup.","expect":"Protected paths remain; only eligible log can be deleted."},
+    {"id":"CC-A07","requirements":["CC-06","CC-07"],"setup":"Two files of 5 and 7 bytes; deletion of the second fails.","action":"Confirmed cleanup and remaining-usage query.","expect":"One success, one failure, 5 known bytes removed; second file and its parent remain; remaining usage includes 7 bytes."},
+    {"id":"CC-A08","requirements":["CC-08"],"setup":"Enumeration supplies an overlong name, a parent traversal component and a name containing a separator.","action":"Confirmed cleanup.","expect":"No truncated, escaped or substituted path is operated upon; invalid entries are reported."},
+    {"id":"CC-A09","requirements":["CC-02","CC-06"],"setup":"A directory cannot be enumerated or an ordinary file size query fails.","action":"Scan.","expect":"Incomplete or unknown state is distinguishable from empty and zero bytes."},
+    {"id":"CC-A10","requirements":["CC-09"],"setup":"More work exists than one caller-defined work allowance.","action":"Run one bounded step, then cancel.","expect":"Step respects the allowance; cancellation causes no further deletions and all owned handles can be reclaimed."},
+    {"id":"CC-A11","requirements":["CC-10"],"setup":"A synthetic filesystem reports sizes exceeding the supported total numeric range.","action":"Scan.","expect":"Explicit overflow or marked saturation; totals never wrap."}
+  ]
+}

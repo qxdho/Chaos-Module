@@ -536,15 +536,11 @@ pub(crate) unsafe extern "C" fn tick() {
 }
 
 unsafe fn sync_feature_providers() {
-    crate::connect_log::sync_provider();
     #[cfg(target_arch = "arm")]
     {
         crate::file_manager::sync_provider();
-        crate::icon_pack_animation::sync_provider();
-        crate::appmgr::sync_provider();
         crate::nsh_memory::sync_provider();
         crate::btpan::sync_provider();
-        crate::font_hot::sync_provider();
     }
 }
 

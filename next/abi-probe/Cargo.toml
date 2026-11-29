@@ -1,0 +1,14 @@
+[package]
+name = "chaos-next-abi-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+chaos-next-core = { path = "../core" }
+chaos-next-platform = { path = "../platform" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+codegen-units = 1

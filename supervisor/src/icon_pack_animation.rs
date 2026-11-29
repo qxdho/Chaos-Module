@@ -44,35 +44,25 @@ struct Workspace {
 }
 
 impl Workspace {
-    #[cfg(not(target_arch = "arm"))]
     const EMPTY: Self = Self {
         mask: 0,
         players: [0; STEMS],
-        active: [EMPTY; MAX_ACTIVE],
+        active: [0; MAX_ACTIVE],
         scratch: [0; MAX_ENCODED],
         pack: 0,
         epoch: 0,
         cursor: 0,
         index_checked: false,
-        initialized: true,
+        initialized: false,
     };
 }
 
 #[cfg(target_arch = "arm")]
 const _: () = assert!(core::mem::size_of::<Workspace>() == 18_760);
-#[cfg(target_arch = "arm")]
-static PROVIDER: crate::plugin_workspace::Provider<Workspace> =
-    crate::plugin_workspace::Provider::new(b"icon-animation", 0x4941_0001);
-#[cfg(not(target_arch = "arm"))]
-static mut HOST_WORKSPACE: Workspace = Workspace::EMPTY;
-#[cfg(test)]
-static mut TEST_ENABLED: bool = true;
+static mut WORKSPACE: Workspace = Workspace::EMPTY;
 // Firmware image setters can dispatch UI callbacks. Run the animation on one
 // owner and reject nested animation ticks before borrowing the workspace.
 static mut BUSY: bool = false;
-// A retired module's descriptors can still be referenced by the launcher.
-static mut RETIRED: *mut Workspace = core::ptr::null_mut();
-
 pub fn manifest(data: &[u8]) -> Option<u64> {
     if data.len() != 20 || &data[..4] != b"CIA1" || data[4..12] != [96, 0, 96, 0, 38, 0, 0, 0] {
         return None;
@@ -460,41 +450,6 @@ impl Workspace {
     }
 }
 
-fn workspace() -> *mut Workspace {
-    #[cfg(target_arch = "arm")]
-    {
-        PROVIDER
-            .get()
-            .map_or(core::ptr::null_mut(), |state| state.as_ptr())
-    }
-    #[cfg(not(target_arch = "arm"))]
-    {
-        #[cfg(test)]
-        if unsafe { !TEST_ENABLED } {
-            return core::ptr::null_mut();
-        }
-        core::ptr::addr_of_mut!(HOST_WORKSPACE)
-    }
-}
-
-unsafe fn detach(old: *mut Workspace) {
-    if !old.is_null() && (*old).initialized && (*old).active.iter().any(|&slot| slot != EMPTY) {
-        RETIRED = old;
-    }
-}
-
-#[cfg(target_arch = "arm")]
-pub(crate) unsafe fn sync_provider() {
-    if let Some(old) = PROVIDER.sync() {
-        if let Some(old) = old {
-            detach(old.as_ptr());
-        }
-        if let Some(mut new) = PROVIDER.get() {
-            new.as_mut().index_checked = false;
-        }
-    }
-}
-
 pub(crate) unsafe fn tick() {
     if BUSY {
         return;
@@ -505,28 +460,7 @@ pub(crate) unsafe fn tick() {
 }
 
 unsafe fn tick_owner() {
-    if let Some(mut retired) = core::ptr::NonNull::new(RETIRED) {
-        let old = retired.as_mut();
-        if !fw::screen_is_on() {
-            for &slot in &old.active {
-                if slot != EMPTY {
-                    close_stream(old.players[slot] as *mut Player);
-                }
-            }
-            port::pack_animation_active(false, 20);
-            return;
-        }
-        old.stop_all();
-        port::pack_animation_active(false, 20);
-        if old.active.iter().any(|&slot| slot != EMPTY) {
-            return;
-        }
-        RETIRED = core::ptr::null_mut();
-    }
-    let Some(mut state) = core::ptr::NonNull::new(workspace()) else {
-        return;
-    };
-    let state = state.as_mut();
+    let state = &mut *core::ptr::addr_of_mut!(WORKSPACE);
     if !state.initialized {
         state.active.fill(EMPTY);
         state.initialized = true;
@@ -536,14 +470,6 @@ unsafe fn tick_owner() {
 
 #[cfg(test)]
 pub(crate) unsafe fn reset_for_test() {
-    HOST_WORKSPACE = Workspace::EMPTY;
-    RETIRED = core::ptr::null_mut();
-    TEST_ENABLED = true;
+    WORKSPACE = Workspace::EMPTY;
     BUSY = false;
-}
-
-#[cfg(test)]
-pub(crate) unsafe fn disable_for_test() {
-    TEST_ENABLED = false;
-    detach(core::ptr::addr_of_mut!(HOST_WORKSPACE));
 }

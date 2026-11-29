@@ -5,7 +5,7 @@ use crate::page::Page;
 
 unsafe fn unavailable(ctx: &PageCtx) -> PageResult {
     kit::section::note_label(ctx.content, ctx.title,
-        "请在同步器「官方插件」中安装或启用应用管理。\0".as_bytes());
+        "快应用管理暂不可用。\0".as_bytes());
     Ok(())
 }
 
@@ -258,7 +258,7 @@ unsafe fn list_build_chunk(limit: u32) {
 
 impl Page for AppMgrPage {
     fn fill_title(&self, buf: *mut u8) {
-        unsafe { put_str(buf, "应用管理\0".as_bytes()); }
+        unsafe { put_str(buf, "快应用管理\0".as_bytes()); }
     }
 
     /// 进页重读注册表: 改写后的状态每次进入都取磁盘真值。

@@ -1,4 +1,14 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(chaos_release_catalog)");
+    println!("cargo:rerun-if-env-changed=CHAOS_PLUGIN_CATALOG_PATH");
+    if let Some(path) = std::env::var_os("CHAOS_PLUGIN_CATALOG_PATH") {
+        let source = std::path::PathBuf::from(path);
+        println!("cargo:rerun-if-changed={}", source.display());
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        std::fs::copy(source, out.join("official_plugins.rs"))
+            .expect("cannot read paired official plugin release catalog");
+        println!("cargo:rustc-cfg=chaos_release_catalog");
+    }
     // option_env! 不被 cargo 自动跟踪: 不写这一行, 改了 CHAOS_BUILD_TIME 也不会重编,
     // 关于页会一直显示第一次编译进去的那个时间。
     println!("cargo:rerun-if-env-changed=CHAOS_BUILD_TIME");

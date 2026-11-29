@@ -1,7 +1,6 @@
 //! ChaosConnect-only INFO records, RAM only; all access is on the UI/owner loop.
 use crate::connect_log_buffer::Records;
 use crate::text::W;
-use core::sync::atomic::{AtomicU32, Ordering};
 
 pub(crate) const VIEW_BYTES: usize = 16 * 1024;
 pub(crate) const TEXT_BYTES: usize = 16 * 1024;
@@ -18,28 +17,15 @@ pub(crate) struct Workspace {
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<Workspace>() == 69_640);
 
-static WORKSPACE: AtomicU32 = AtomicU32::new(0);
-static mut CALLBACK: u32 = 0;
+static mut WORKSPACE: Workspace = Workspace {
+    records: Records::new(),
+    view: [0; VIEW_BYTES],
+    text: [0; TEXT_BYTES],
+    offsets: [0; LINE_COUNT],
+};
 
 pub(crate) fn workspace() -> Option<core::ptr::NonNull<Workspace>> {
-    core::ptr::NonNull::new(WORKSPACE.load(Ordering::Acquire) as *mut Workspace)
-}
-
-pub(crate) unsafe fn sync_provider() {
-    let feature = crate::plugin_native::feature(b"connect-log");
-    let address = feature.map_or(0, |callback| callback as u32);
-    if CALLBACK == address { return; }
-    CALLBACK = address;
-    let pointer = feature.map_or(0, |callback| {
-        let layout = [0x434C_0001u32, core::mem::size_of::<Workspace>() as u32];
-        callback(layout.as_ptr().cast(), 1)
-    });
-    let pointer = if pointer != 0 && crate::mem::safe_ptr(pointer) { pointer } else { 0 };
-    if WORKSPACE.swap(pointer, Ordering::AcqRel) != pointer {
-        for page in [crate::page::Pid::Connect, crate::page::Pid::ConnectLog] {
-            if crate::page_is_live(page as usize) { crate::render_req(page as u32); }
-        }
-    }
+    core::ptr::NonNull::new(core::ptr::addr_of_mut!(WORKSPACE))
 }
 
 fn pad(w: &mut W, value: i32) {

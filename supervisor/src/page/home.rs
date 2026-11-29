@@ -37,7 +37,7 @@ unsafe fn charge_text() -> *const u8 {
 /// 导航使用3..13，充电时间单独使用15，避免互相覆盖。
 static HOME_ROWS: &[RowModel] = &[
     RowModel::section(b"\xe5\xb8\xb8\xe7\x94\xa8\x00"),          // 常用
-    RowModel::nav(b"\xe5\xba\x94\xe7\x94\xa8\xe7\xae\xa1\xe7\x90\x86\x00", Pid::AppMgr as u32),      // 应用管理
+    RowModel::nav("快应用管理\0".as_bytes(), Pid::AppMgr as u32),      // 应用管理
     RowModel::nav(b"\xe8\xa1\xa8\xe7\x9b\x98\xe7\xae\xa1\xe7\x90\x86\x00", Pid::WfMgr as u32),       // 表盘管理
     RowModel::nav(b"\xe8\xae\xbe\xe7\xbd\xae\x00", Pid::Settings as u32),                            // 设置
     RowModel::nav("文件管理器\0".as_bytes(), Pid::Files as u32),

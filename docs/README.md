@@ -21,13 +21,16 @@
 
 ## 开发与验证
 
+当前仅进行外部项目实现的净室替换，保留 Chaos 架构，不开展扩展化。流程与交接边界见 [cleanroom/README.md](../cleanroom/README.md)。此前 [next/](../next/README.md) 实验已经冻结，不能作为净室成果。
+
 | 文档 | 内容 |
 |---|---|
 | [开发工作流](DEVELOPMENT.md) | fork、分支、提交范围与 GitHub Desktop |
 | [构建与发版](BUILD.md) | 工具链、缓存、产物、版本与 CI |
 | [测试指南](TESTING.md) | 按改动选择主机测试与真机验收 |
 | [架构](ARCHITECTURE.md) | 启动链、页面模型与 IPC |
-| [插件阶段计划](PLUGIN-ROADMAP.md) | P0/P1/P2 范围、当前暂停点、两端配套和验收步骤 |
+| [插件阶段计划](PLUGIN-ROADMAP.md) | P0/P1/P2 范围、两端配套和验收步骤 |
+| [功能与插件状态](PLUGIN-FEATURE-STATUS.md) | 基础功能、可选插件和待拆分功能清单 |
 | [插件架构](PLUGIN-ARCHITECTURE.md) / [历史验收](PLUGIN-STAGE2-VERIFY.md) | `.chx`、宿主与已记录的本地和真机结果 |
 | [灵动点系统服务 ABI](FLOATING-BALL-SERVICES-ABI.md) | 电量与返回表盘接口的固件依据和验证边界 |
 | [当前性能说明](PERFORMANCE.md) | 已实施优化、体验取舍、验证范围和后续计划 |
@@ -55,6 +58,9 @@
 
 ## 固件适配与研究
 
+- [功能盘点与分组草案](FEATURE-INVENTORY-AND-SUITES.md)（功能盘点供核对；分组改造暂停）
+- [扩展加载器重构计划](EXTENSION-LOADER-PLAN.md)（历史草案，暂停实施）
+- [包格式与投递设计](MODULE-PACK-DESIGN.md)（历史草案，暂停实施）
 - [多固件符号方案](MULTI-FIRMWARE-SYMBOLS.md) / [symbol 提取与绑定](../symbol/README.md)
 - [Redmi Watch 6 移植线](../ports/rw6/README.md)（独立研究目录）
 - [远程屏幕可行性](25-REMOTE-SCREEN-FEASIBILITY.md)

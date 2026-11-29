@@ -163,10 +163,9 @@ fn pixels(pointer:u32)->Vec<u8> {
     setup(Some(1),1);tick(0);with(|u|u.home=false);fast(50);fast(100);
     assert!(is_file(source(100)));with(|u|{assert!(u.fds.is_empty());assert!(!u.timer);});
 }
-#[test]fn disabling_the_plugin_restores_a_living_image_before_retiring_frames() {
+#[test]fn deactivating_the_pack_restores_a_living_image_before_retiring_frames() {
     setup(Some(1),1);tick(0);assert!(!is_file(source(100)));
-    unsafe { animation::disable_for_test(); }
-    with(|u|u.file_oom=true);
+    with(|u|{u.ready=false;u.file_oom=true;});
     fast(50);assert!(!is_file(source(100)));
     with(|u|{assert!(u.drops.is_empty());u.file_oom=false;});
     fast(100);assert!(is_file(source(100)));fast(150);
