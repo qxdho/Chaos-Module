@@ -62,6 +62,7 @@ static EXPECTED: [AtomicU8; PLUGIN_MAX] = [const { AtomicU8::new(0) }; PLUGIN_MA
 static WORKER: AtomicI32 = AtomicI32::new(0);
 static WORKER_EXITED: AtomicBool = AtomicBool::new(false);
 static MOUNTED: AtomicU32 = AtomicU32::new(0);
+static BOOT_STARTED: AtomicBool = AtomicBool::new(false);
 
 extern "C" {
     fn chaos_native_fs_lock() -> i32;
@@ -284,9 +285,67 @@ unsafe extern "C" fn chaos_native_load_worker(_argc: i32, _argv: *mut *mut u8) -
     0
 }
 
+/// Load any committed native plugin from its slot directory at boot.
+///
+/// The installer used to generate a 32-slot shell loop in `/data/rc.d/chaos.sh`.
+/// On this firmware that loop is not reliable: `plugins.state` could contain
+/// both the ok and fail branch for every slot, and official plugins disappeared
+/// after reboot. The supervisor already owns the audited `insmod` entry and the
+/// slot manifest, so boot loading belongs here instead of in shell.
+unsafe fn boot_load_slot(slot: usize) -> bool {
+    let mut manifest = [0u8; 512];
+    let Some(_) = plugin_native::native_manifest(slot, &mut manifest) else { return true; };
+    if plugin_native::disabled_on_disk(slot) { return true; }
+    let mut ko = [0u8; 96];
+    if plugin_store::slot_file(slot, b"plugin.ko", &mut ko) == 0 { return true; }
+
+    let mut log = [0u8; 96];
+    let has_log = plugin_store::slot_file(slot, b"insmod.log", &mut log) != 0;
+    let mut name = *b"chaos_p00\0";
+    let digits = b"0123456789";
+    name[7] = digits[(slot / 10) % 10];
+    name[8] = digits[slot % 10];
+
+    let insmod: unsafe extern "C" fn(*const u8, *const u8) -> *mut core::ffi::c_void =
+        core::mem::transmute(crate::firmware_target::SYM_INSMOD as usize);
+    let handle = insmod(ko.as_ptr(), name.as_ptr());
+    if has_log {
+        append_log(&log, if handle.is_null() { b"boot=insmod-failed\n" } else { b"boot=insmod-ok\n" });
+    }
+    !handle.is_null()
+}
+
+unsafe fn boot_load_all() {
+    for slot in 0..PLUGIN_MAX {
+        if chaos_native_fs_lock() == 0 { break; }
+        let _ = boot_load_slot(slot);
+        chaos_native_fs_unlock();
+    }
+}
+
+unsafe extern "C" fn chaos_native_boot_worker(_argc: i32, _argv: *mut *mut u8) -> i32 {
+    boot_load_all();
+    BOOT_STARTED.store(true, Ordering::Release);
+    0
+}
+
+/// The UI timer owns task creation. One attempt per boot; a failed spawn is
+/// retried on the next tick because the flag is cleared again.
+pub(crate) unsafe fn ensure_boot_worker() {
+    if BOOT_STARTED.load(Ordering::Acquire) { return; }
+    if BOOT_STARTED.swap(true, Ordering::AcqRel) { return; }
+    let pid = fw_api::nsh_spawn(
+        b"chaos.plugin.boot\0".as_ptr(),
+        chaos_native_boot_worker,
+        core::ptr::null_mut(),
+    );
+    if pid <= 0 { BOOT_STARTED.store(false, Ordering::Release); }
+}
+
 /// The existing UI timer owns task creation and reaping, while the task does
 /// the file and kernel work. Bluetooth dispatch only publishes queue entries.
 pub(crate) unsafe fn tick() {
+    ensure_boot_worker();
     let pid = WORKER.load(Ordering::Acquire);
     if pid > 0 {
         let mut status = 0;

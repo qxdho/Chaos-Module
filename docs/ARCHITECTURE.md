@@ -15,10 +15,38 @@ Chaos 是一个**内核模块 + Lua 安装器**的组合：安装器把模块送
                  └─ 桌面出现 Chaos 图标 → 点开 = 页 0（主页）
 
 安装器 (chaos-installer-p67.bin)
-  ├─ 部署 sup.ko / 图标到 /data/chaos/
-  ├─ 写 /data/rc.d/chaos.sh
-  └─ 通过 /dev/chaos 发命令字：0 注册链 / 0x13 完整链 / 0x43 notify / 0x30 字体…
+  ├─ 部署 sup.ko / 图标 / 字体占位到 /data/chaos/
+  ├─ 只在 /data/rc.d/chaos.sh 缺失时部署(含 boot.bin); 已存在不改写
+  ├─ 通过 /dev/chaos 发命令字：0 注册链 / 0x13 完整链 / 0x43 notify / 0x18/0x19 语言…
+  └─ 只读体检 /dev/chaos、/dev/chaos_link、启动脚本与开机日志
+
+自启动管理器(外部表盘)
+  └─ 读 /data/rc.d/ 的启动项并负责启用/停用; 安装器不碰它的开关状态
 ```
+
+## 安装器职责
+
+安装器只做安装器分内的事：
+
+| 保留 | 说明 |
+|---|---|
+| 设备/固件检查 | 部署前的容器与 ELF 校验、已加载模块检查 |
+| 部署 `sup.ko` | 64KiB 分块比较/复制/回读校验 |
+| 部署图标/字体占位 | `/data/chaos/chaos_icon*.bin`、`/data/chaos/font/`（字体由投递包侧载） |
+| 部署启动脚本 | `build_chaos_sh` 生成 `/data/rc.d/chaos.sh` 与 `boot.bin`；**只在缺失时**写 |
+| 注册应用/launcher | `0x13` 完整注册链、`0x43` notify、`1`/`2` 发布 |
+| 当前会话 `insmod` | 装完立即可用；不做 `rmmod` |
+| 语言 / 清除重置 / 日志 / 重启 | 首次安装与危险操作的二次确认 |
+| 环境检查（只读） | `/dev/chaos`、`/dev/chaos_link`、启动脚本、上次启动 |
+| 修复启动脚本 | 脚本内容过期时由用户显式触发重写 |
+
+**移出**（由 Chaos 本体功能或独立工具承担）：fetch 部署与自启动、HTTPS（`capatch.elf`/`ca.pem`）、
+加载原生插件（改由 `chaos_sup` 开机扫描插件目录），以及注入“设置”/“系统更新”入口。
+移出只影响安装器的执行与 UI：`settings.cfg`、`system_update.cfg`、`launcher.cfg`、`/data/ssl/*`
+等已有文件保持原样，模块仍按自己的配置读取，不静默删除用户数据。
+
+自启动的**启停**不在安装器：脚本存在就一律不动（无论内容），避免管理器保存的停用状态被覆盖；
+只有脚本缺失时才部署，内容过期时由“修复启动脚本”这个显式动作重写。
 
 ## 目录结构
 
@@ -118,12 +146,18 @@ Chaos 直接调用固件里已静态核对的函数地址（`supervisor/src/fw_a
 | 路径 | 写入方 | 内容 |
 |---|---|---|
 | `/data/chaos/sup.ko` | 安装器 | 模块本体 |
-| `/data/chaos/settings.cfg` | 模块 | 用户设置 |
+| `/data/chaos/chaos_icon*.bin` / `back_b.bin` | 安装器 | 安装器自用图标与可选素材 |
+| `/data/chaos/font/` | 安装器建目录 + 字体投递包 | 字体占位与侧载字体 |
+| `/data/chaos/boot.bin` | 安装器 | boot frame（启动脚本的输入资源） |
+| `/data/chaos/settings.cfg` | 模块（旧版安装器也写过） | 用户设置；安装器不再注入，只保留已有文件 |
+| `/data/chaos/system_update.cfg` | 模块（旧版安装器也写过） | 系统更新入口开关；同上 |
+| `/data/chaos/launcher.cfg` | 模块（旧版安装器也写过） | 是否在应用列表显示；同上 |
 | `/data/chaos/appmgr_*.bin` / `appmgr_apply.cfg` | 模块 | 排除名单、批量操作状态 |
 | `/data/chaos/font/index.txt` | 模块 | 字体槽位清单（定长文本） |
 | `/data/chaos/bridge.cfg` | 模块 | ChaosConnect启用配置；操作日志仅存内存 |
 | `/data/apps.json` / `/data/apps.json_hide` | 固件 + 模块 | 应用注册表（隐藏模式见 APP-MANAGER） |
-| `/data/rc.d/chaos.sh` | 安装器 | 开机加载脚本 |
+| `/data/rc.d/chaos.sh` | 安装器（仅缺失时） | 开机加载脚本；启停由自启动管理器负责 |
+| `/data/chaos/autostart.log` | 启动脚本 | 每次开机的 start/insmod/boot_cmd_sent/done 落点 |
 
 写盘约定：所有配置都"先写临时文件 → 回读校验 → rename"。模块侧没有文件系统事务，
 所以坏文件必须能被下一次写入覆盖，而不是让启动卡死。
@@ -144,6 +178,8 @@ Chaos 直接调用固件里已静态核对的函数地址（`supervisor/src/fw_a
 - 不做 `rmmod`：注册链上的条目会悬空（详见 [INSTALL.md](INSTALL.md#卸载与回退)）。
 - 无固件指纹校验：装错固件时模块可能加载失败或崩溃。
 - 单核、无 MMU 保护：越界写就是 HardFault，没有恢复机会。
+- 自启动启停不归安装器：安装器只部署脚本，开关由外部自启动管理器表盘负责；脚本存在时不改写。
+- fetch/HTTPS/插件加载/设置注入已移出安装器默认流程，对应的旧文件保留不删。
 
 ## ChaosConnect 文件桥
 

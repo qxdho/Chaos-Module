@@ -737,6 +737,7 @@ pub(crate) unsafe fn tick() {
     // 与 VM 插件分开：VM 插件是字节码，这条是模块加载后的存活校验。
     // 失败隔离就体现在这里 —— 某个槽探不到只影响它自己，不打断循环。
     crate::plugin_native::tick();
+    crate::connect_radio::auto_pair();
     crate::corona_plugin_memory::tick();
     // KV 落盘：插件的 kv_set 可能来自 LVGL 点击回调，那条上下文里不能做
     // 文件 IO，所以写只改内存 + 置脏位，真正的 open/write/close 在这一拍做。

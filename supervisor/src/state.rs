@@ -238,9 +238,15 @@ pub static PAGE_GYRO_POINTER: [u8; 12] = *b"gyropointer\0";
 /// 插件分页列表页（设置页「更多插件…」的落点）。固件要求页名非空且互异。
 pub static PAGE_PLUGIN_LIST: [u8; 11] = *b"pluginlist\0";
 pub static PAGE_LOGS_MENU: [u8; 10] = *b"logs_menu\0";
+/// 无源流沙 9 Pro 风格独立预览页。
+pub static PAGE_QUICKSAND: [u8; 10] = *b"quicksand\0";
+pub static PAGE_QS_STANDARD: [u8; 6] = *b"qsstd\0";
+pub static PAGE_QS_MENU: [u8; 7] = *b"qsmenu\0";
+pub static PAGE_QS_ABOUT: [u8; 8] = *b"qsabout\0";
+pub static PAGE_QS_EMPTY: [u8; 8] = *b"qsempty\0";
 
 pub static PAGE_SHOT_PREVIEW: [u8; 12] = *b"shotpreview\0";
-pub const PAGE_COUNT: usize = 65;                   // 内置注册页数(页0..页64)
+pub const PAGE_COUNT: usize = 70;                   // 内置注册页数(页0..页69)
 /// 插件页槽位。固件只在注册时一次性接收全部描述符, 装插件时再补注册
 /// 会和已有的 notify 链抢状态, 所以这里启动时就把槽位一起交上去,
 /// 插件页号固定占 PAGE_COUNT..PAGE_COUNT+PLUGIN_PAGE_SLOTS。

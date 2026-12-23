@@ -342,6 +342,7 @@ static SETTINGS_ROWS: &[RowModel] = &[
     RowModel { label: "日期设置\0".as_bytes(), sub: RowSub::None,
                kind: RowKind::Fn(enter_date), trailing: 0, refresh: None },
     RowModel::nav("系统关于页面修改\0".as_bytes(), Pid::AboutMod as u32),
+    RowModel::nav("无源流沙 UI\0".as_bytes(), Pid::Quicksand as u32),
     RowModel::section("存储与维护\0".as_bytes()),
     RowModel::nav("缓存清理\0".as_bytes(), Pid::Cache as u32),
     RowModel::nav("日志\0".as_bytes(), Pid::Logs as u32),

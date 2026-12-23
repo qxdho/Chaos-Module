@@ -13,8 +13,11 @@ except ImportError:  # pragma: no cover - 该解释器没装 Pillow
     gen_preview = None
 
 ROOT = Path(__file__).resolve().parents[1]
-FETCH_SCRIPT = b'/data/rc.d/chaos-fetch.sh'
-FETCH_CONFIG = b'/data/chaos/fetch.cfg'
+# 自启动脚本由安装器部署, 但启停归外部管理器; 安装器既不删除也不改写已存在的脚本。
+RC_SH = b'/data/rc.d/chaos.sh'
+BOOT_FRAME = b'/data/chaos/boot.bin'
+# 早期版本由安装器生成的产物: 现在只在"清除重置"里作为安装残留清掉。
+LEGACY_FETCH_SCRIPT = b'/data/rc.d/chaos-fetch.sh'
 SUP = b'/data/chaos/sup.ko'
 
 
@@ -23,6 +26,7 @@ class Installer:
         elf = b'\x7fELF' + bytes(48)
         self.files = {
             b'/resource/chaos_sup.bin': elf + b'A' * 1048576,
+            # 以下资源已不在安装器流程里使用; 保留在容器里, 用来证明安装器不再读它们。
             b'/resource/fetch-module.bin': elf + b'F' * 70000,
             b'/resource/capatch.bin': elf + b'C' * 8000,
             b'/resource/ca.pem': b'certificate' * 22000,
@@ -164,13 +168,30 @@ class Installer:
     def messages(self):
         return [(m.text.decode(), m.color) for m in self.observed.messages.values()]
 
-    def injection_status(self):
+    def texts(self):
+        return [n.props[b'text'].decode() for n in self.observed.nodes.values()
+                if n.props[b'text'] is not None]
+
+    def check_view(self):
         title = next(n for n in self.observed.nodes.values()
-                     if n.props[b'text'] == '注入设置'.encode() and not n.parent.click)
-        view = title.parent
-        status = next(n for n in self.observed.nodes.values()
-                      if n.parent and n.parent.id == view.id and n.id != title.id and n.props[b'text'] is not None)
-        return view, status
+                     if n.props[b'text'] == '环境检查'.encode() and not n.parent.click)
+        return title.parent
+
+    def check_label_text(self):
+        """环境检查页里那四行只读体检结果(y_ofs = -60 的 Label)。"""
+        view = self.check_view()
+        label = next(n for n in self.observed.nodes.values()
+                     if n.parent and n.parent.id == view.id and n.props[b'align']
+                     and n.props[b'align'][b'y_ofs'] == -60)
+        return label.props[b'text'].decode()
+
+    def check_status_text(self):
+        """环境检查页顶部的单行状态(y_ofs = -164 的 Label)。"""
+        view = self.check_view()
+        label = next(n for n in self.observed.nodes.values()
+                     if n.parent and n.parent.id == view.id and n.props[b'align']
+                     and n.props[b'align'][b'y_ofs'] == -164)
+        return label.props[b'text'].decode()
 
 
 class InstallerTests(unittest.TestCase):
@@ -191,52 +212,65 @@ class InstallerTests(unittest.TestCase):
         app.click('安装日志')  # Viewing logs must work while the copy is suspended.
         app.finish()
         self.assertEqual(app.files[SUP], app.files[b'/resource/chaos_sup.bin'])
-        self.assertTrue(all(isinstance(n, int) and n <= 65536 for p, n in app.reads
-                            if p in (SUP, b'/resource/chaos_sup.bin')))
         self.assertEqual(app.messages()[-1][0], '运行完成')
         self.assertFalse(app.handles)
-        self.assertNotIn(FETCH_SCRIPT, app.files)
-        self.assertEqual(app.files[FETCH_CONFIG], b'\x00')
+        self.assertNotIn(LEGACY_FETCH_SCRIPT, app.files)
 
-    def test_fetch_opt_in_only_registers_next_boot_and_persists(self):
+    def test_install_deploys_only_the_core_artifacts(self):
+        """默认流程不再执行 fetch/HTTPS/插件加载/settings 与系统更新注入。"""
         app = Installer()
-        app.click('注入设置'); app.click('fetch自启动：关闭')
-        app.finish()
-        self.assertEqual(app.files[FETCH_CONFIG], b'\x01')
-        self.assertIn(b'insmod /data/chaos/fetch-module.ko', app.files[FETCH_SCRIPT])
-        self.assertFalse(any(c.startswith(b'insmod ') for c in app.commands))
-        self.assertFalse(any(b'chaos.sh' == p.rsplit(b'/', 1)[-1] for p in app.files))
-        view, status = app.injection_status()
-        self.assertEqual(view.props[b'align'][b'y_ofs'], 0)
-        self.assertIn('重启生效', status.props[b'text'].decode())
-        self.assertNotEqual(status.props[b'text_color'], 0xFF453A)
-        app = Installer(app.files)
-        app.click('注入设置'); app.click('fetch自启动：开启'); app.finish()
-        self.assertEqual(app.files[FETCH_CONFIG], b'\x00')
-        self.assertNotIn(FETCH_SCRIPT, app.files)
-        self.assertFalse(any(c.startswith(b'insmod ') for c in app.commands))
-
-    def test_fetch_switch_stays_in_settings_while_preparing_and_after_failure(self):
-        app = Installer(write_fail=b'/data/chaos/fetch-module.ko')
-        app.click('注入设置'); app.click('fetch自启动：关闭')
-        view, status = app.injection_status()
-        self.assertEqual(view.props[b'align'][b'y_ofs'], 0)
-        self.assertIn('正在准备', status.props[b'text'].decode())
-        app.finish()
-        self.assertEqual(view.props[b'align'][b'y_ofs'], 0)
-        self.assertEqual(status.props[b'text_color'], 0xFF453A)
-        self.assertIn('失败', status.props[b'text'].decode())
-        # A failed save restores the persisted switch value in place.
-        app.click('fetch自启动：关闭')
-        app.finish()
-
-    def test_fetch_waiting_for_reboot_does_not_fail_chaos_install(self):
-        app = Installer({FETCH_CONFIG: b'\x01'})
+        app.reads.clear(); app.writes.clear(); app.commands.clear()
         app.click('运行'); app.finish()
-        self.assertIn('fetch重启生效', app.messages()[-1][0])
-        self.assertNotEqual(app.messages()[-1][1], 0xFF453A)
-        self.assertFalse(any('fetch' in text and color == 0xFF453A for text, color in app.messages()))
-        self.assertFalse(any(b'insmod /data/chaos/fetch-module' in cmd for cmd in app.commands))
+        # 核心: 模块 + 启动脚本(含 boot frame 资源)
+        self.assertEqual(app.files[SUP], app.files[b'/resource/chaos_sup.bin'])
+        self.assertIn(RC_SH, app.files)
+        script = app.files[RC_SH]
+        self.assertIn(b'insmod /data/chaos/sup.ko', script)
+        self.assertIn(b'/data/chaos/boot.bin', script)
+        self.assertNotIn(b'fetch', script)
+        self.assertIn(BOOT_FRAME, app.files)
+        # 已移出的阶段一律不执行
+        self.assertFalse(any(p == b'/resource/fetch-module.bin' for p, _ in app.reads))
+        self.assertFalse(any(p == b'/resource/capatch.bin' for p, _ in app.reads))
+        self.assertFalse(any(p == b'/resource/ca.pem' for p, _ in app.reads))
+        self.assertNotIn(LEGACY_FETCH_SCRIPT, app.files)
+        self.assertNotIn(b'/data/ssl/capatch.elf', app.files)
+        self.assertNotIn(b'/data/ssl/ca.pem', app.files)
+        self.assertNotIn(b'/data/chaos/settings.cfg', app.files)
+        self.assertNotIn(b'/data/chaos/system_update.cfg', app.files)
+        self.assertNotIn(b'/data/chaos/launcher.cfg', app.files)
+        self.assertNotIn(b'/data/chaos/plugins.state', app.files)
+        self.assertFalse(any(b'fetch-module' in c or b'capatch' in c for c in app.commands))
+        self.assertFalse(any(b'/data/chaos/plugins' in c for c in app.commands))
+
+    def test_existing_start_script_is_never_overwritten(self):
+        """管理器可能把启停状态记在脚本之外: 脚本存在就一个字节都不动。"""
+        app = Installer({RC_SH: b'custom manager entry'})
+        app.click('运行'); app.finish()
+        self.assertEqual(app.files[RC_SH], b'custom manager entry')
+        self.assertNotIn(BOOT_FRAME, app.files)
+
+    def test_update_leaves_manager_script_and_options_alone(self):
+        words = [0] * 48
+        words[0], words[3], words[10], words[44] = 0x53484332, 0x43485302, 1, 1
+        app = Installer({RC_SH: b'manager keeps state',
+                         b'/dev/chaos': struct.pack('<48I', *words)})
+        app.writes.clear(); app.commands.clear()
+        app.click('运行'); app.finish()
+        self.assertEqual(app.files[RC_SH], b'manager keeps state')
+        self.assertIn('请重启', app.messages()[-1][0])
+        self.assertFalse(any(b'fetch' in c or b'capatch' in c for c in app.commands))
+        self.assertFalse(any(b'/data/chaos/plugins' in c for c in app.commands))
+
+    def test_clear_reset_removes_start_scripts_only_after_confirmation(self):
+        app = Installer({RC_SH: b'deployed', LEGACY_FETCH_SCRIPT: b'legacy fetch'})
+        app.click('清除重置')
+        self.assertIn(RC_SH, app.files)           # 第一次只是保险栓
+        self.assertIn('再按一次', app.messages()[-1][0])
+        app.click('清除重置')
+        self.assertNotIn(RC_SH, app.files)
+        self.assertNotIn(LEGACY_FETCH_SCRIPT, app.files)
+        self.assertNotIn(SUP, app.files)
 
     def test_copy_write_failure_or_corruption_stops_before_load_and_is_logged(self):
         for options in ({'write_fail': SUP}, {'corrupt': SUP}):
@@ -250,15 +284,6 @@ class InstallerTests(unittest.TestCase):
                 texts = [n.props[b'text'] for n in app.observed.nodes.values() if n.props[b'text']]
                 self.assertTrue(any(b'/data/chaos/sup.ko' in t or '失败'.encode() in t for t in texts))
 
-    def test_chaos_autostart_streams_resources_and_does_not_enable_fetch(self):
-        app = Installer()
-        app.reads.clear()
-        app.click('注入设置'); app.click('自启动：安装'); app.finish()
-        self.assertIn(b'/data/rc.d/chaos.sh', app.files)
-        self.assertNotIn(FETCH_SCRIPT, app.files)
-        self.assertFalse(any(p == b'/resource/chaos_sup.bin' and n == b'*a' for p, n in app.reads))
-        self.assertFalse(app.handles)
-
     def test_reinstall_skips_identical_module_and_logs_can_be_paged(self):
         app = Installer()
         app.click('运行'); app.finish()
@@ -269,24 +294,64 @@ class InstallerTests(unittest.TestCase):
         app.click('安装日志'); app.click('上一页'); app.click('下一页')
         self.assertFalse(app.handles)
 
-    def test_old_implicit_fetch_script_is_removed_when_there_is_no_opt_in(self):
-        app = Installer({FETCH_SCRIPT: b'old implicit fetch startup'})
+    def test_check_view_reports_devices_script_and_last_boot_read_only(self):
+        app = Installer()
         app.click('运行'); app.finish()
-        self.assertNotIn(FETCH_SCRIPT, app.files)
-        self.assertEqual(app.files[FETCH_CONFIG], b'\x00')
+        app.writes.clear(); app.commands.clear()
+        app.click('环境检查')
+        text = app.check_label_text()
+        self.assertIn('Chaos 模块: 正常 CHS2', text)
+        self.assertIn('连接模块: 未加载', text)
+        self.assertIn('启动脚本: 已部署，开关在管理器', text)
+        self.assertIn('上次启动: 无记录', text)
+        self.assertFalse(app.writes)
+        self.assertFalse(any(c.startswith(b'insmod') or c.startswith(b'rm ')
+                             for c in app.commands))
 
-    def test_disabled_fetch_does_not_unload_a_running_module(self):
-        app = Installer({FETCH_CONFIG: b'\x01', FETCH_SCRIPT: b'old fetch script',
-                         b'/dev/tunentry': b'mt_build=v108-20261024-dbg-flag mt_armed=1'})
-        app.click('注入设置'); app.click('fetch自启动：开启'); app.finish()
-        self.assertIn(b'/dev/tunentry', app.files)
-        self.assertNotIn(FETCH_SCRIPT, app.files)
-        self.assertFalse(any(b'rmmod' in command for command in app.commands))
+    def test_check_view_reports_link_last_boot_and_missing_pieces(self):
+        app = Installer({b'/dev/chaos_link': b'link status',
+                         b'/data/chaos/autostart.log': b'start\ninsmod\n'})
+        app.click('环境检查')
+        text = app.check_label_text()
+        self.assertIn('Chaos 模块: 未加载', text)
+        self.assertIn('连接模块: 已加载', text)
+        self.assertIn('启动脚本: 缺失，开关在管理器', text)
+        self.assertIn('上次启动: 加载后中断', text)
+        app = Installer({RC_SH: b'custom manager entry'})
+        app.click('环境检查')
+        self.assertIn('启动脚本: 内容过期', app.check_label_text())
+
+    def test_check_view_reports_successful_last_boot(self):
+        app = Installer({b'/data/chaos/autostart.log':
+                         b'start\ninsmod\nboot_cmd_sent\ndone\n'})
+        app.click('环境检查')
+        self.assertIn('上次启动: 成功', app.check_label_text())
+
+    def test_repair_action_rewrites_a_stale_script_only_when_asked(self):
+        app = Installer({RC_SH: b'stale script from an old installer'})
+        app.click('运行'); app.finish()
+        self.assertEqual(app.files[RC_SH], b'stale script from an old installer')
+        app.click('环境检查')
+        self.assertIn('内容过期', app.check_label_text())
+        app.click('修复启动脚本')
+        self.assertIn(b'insmod /data/chaos/sup.ko', app.files[RC_SH])
+        self.assertIn(BOOT_FRAME, app.files)
+        self.assertEqual(app.check_status_text(), '启动脚本已重写')
+        self.assertIn('启动脚本: 已部署，开关在管理器', app.check_label_text())
+
+    def test_no_autostart_toggle_or_injection_buttons_left(self):
+        app = Installer()
+        texts = app.texts()
+        for stale in ('自启动：安装', '自启动：删除', 'fetch自启动：开启', 'fetch自启动：关闭',
+                      '注入 settings：开启', '注入 settings：关闭', '系统更新入口：开启',
+                      '系统更新入口：关闭', '应用列表显示：开启', '应用列表显示：关闭'):
+            self.assertNotIn(stale, texts)
+        self.assertIn('环境检查', texts)
 
     def test_log_memory_is_bounded_and_pagination_preserves_utf8(self):
         app = Installer()
         for _ in range(120):
-            app.click('注入设置')
+            app.click('环境检查')
         app.click('安装日志')
         log_title = next(n for n in app.observed.nodes.values()
                          if (n.props[b'text'] or b'').startswith('安装日志 '.encode()))

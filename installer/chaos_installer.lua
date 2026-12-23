@@ -47,19 +47,20 @@ local F_BODY  = "MiSans-Regular"
 
 local SUPERVISOR_RESOURCE = SCRIPT_PATH .. "chaos_sup.bin"
 local SUPERVISOR_PATH = "/data/chaos/sup.ko"
-local FETCH_RESOURCE = SCRIPT_PATH .. "fetch-module.bin"
-local FETCH_PATH = "/data/chaos/fetch-module.ko"
-local CAPATCH_RESOURCE = SCRIPT_PATH .. "capatch.bin"
-local CAPATCH_PATH = "/data/ssl/capatch.elf"
-local PEM_RESOURCE = SCRIPT_PATH .. "ca.pem"
-local PEM_PATH = "/data/ssl/ca.pem"
-local SSL_DIR = "/data/ssl"
+-- 可选测试资源: 只有 link-stage1 测试包会带; 正式包没有该文件时整段跳过。
+local LINK_RESOURCE = SCRIPT_PATH .. "chaos_link.bin"
+local LINK_PATH = "/data/chaos/chaos_link.ko"
 local ICON_RESOURCE = SCRIPT_PATH .. "chaos_icon.bin"
 local SETTINGS_ICON_RESOURCE = SCRIPT_PATH .. "chaos_icon_settings.bin"
+local BACK_RESOURCE = SCRIPT_PATH .. "back_b.bin"
 local ICON_PATH = "/data/chaos/chaos_icon.bin"
 local SETTINGS_ICON_PATH = "/data/chaos/chaos_icon_settings.bin"
+local BACK_PATH = "/data/chaos/back_b.bin"
 local DATA_DIR = "/data/chaos"
 local DEVICE_PATH = "/dev/chaos"
+-- Connection 模块的状态块(由 chaos_link.ko 注册, 见 docs/27 WP1 L-02)。
+-- 本阶段只做只读体检: 存在即"已加载"; 状态块布局定了之后再解析版本。
+local LINK_DEVICE_PATH = "/dev/chaos_link"
 
 local CMD_MAGIC = 0x53484331           -- "1CHS"
 local STATUS_MAGIC = 0x53484332        -- "2CHS"
@@ -74,16 +75,8 @@ local status_label
 -- started_once = 本次会议跑过没有(一个模块只能装一次, 跑过必须重启);
 -- wipe_armed = 清除按钮的两段式确认闸。
 local runner
-local settings_enabled = true
-local system_update_enabled = false
-local launcher_enabled = true
--- fetch 自启动独立选择；没有明确保存的开启配置时默认关闭。
-local FETCH_CONFIG = DATA_DIR .. "/fetch.cfg"
-local fetch_enabled = false
-local fetch_reboot_needed = false
-local as_set, settings_refresh
+local as_set, check_refresh
 local runner_mode
-local settings_visible = false
 local started_once = false
 local wipe_armed = false
 
@@ -142,7 +135,6 @@ end
 local function set_status(text, color)
   append_log(text)
   if status_label then status_label:set { text = fit_status(text), text_color = color or V_TXT2 } end
-  if runner_mode == "fetch" and settings_visible and as_set then as_set(text, color, true) end
 end
 local function cooperate()
   local thread, main = coroutine.running()
@@ -259,7 +251,7 @@ local function stage_fonts()
   for _, n in ipairs(FONT_NAMES) do
     local f = io.open(FONT_DIR .. "/" .. n, "wb")
     if not f then return false, "open " .. n end
-    local ok = pcall(f.write, f, c); f:close()
+  local ok = pcall(f.write, f, c); f:close()
     if not ok then return false, "write " .. n end
   end
   return true
@@ -335,6 +327,36 @@ local function resource_is_elf(path)
   end
   return true
 end
+
+-- 可选 Link 测试资源：只有测试包带 chaos_link.bin。
+-- 正式包没有此文件，部署/加载两步都直接跳过，不改变现有安装流程。
+local function deploy_link_test()
+  if read_all(LINK_RESOURCE) == nil then return true end
+  if not resource_is_elf(LINK_RESOURCE) then return false, "连接模块无效" end
+  return stage_resource(LINK_RESOURCE, LINK_PATH)
+end
+
+local function load_link_test()
+  if read_all(LINK_PATH) == nil then return true end
+  local link_log = DATA_DIR .. "/link-insmod.log"
+  if not exec(string.format("insmod %s chaos_link > %s", quote_arg(LINK_PATH), link_log)) then
+    return false, "连接模块 insmod 失败"
+  end
+  cooperate()
+  local fh = io.open(LINK_DEVICE_PATH, "rb")
+  if not fh then
+    local reason = read_all(link_log, "r")
+    if type(reason) == "string" and #reason > 0 then
+      append_log("连接模块节点未出现: " .. reason:gsub("[\r\n]", " "))
+    else
+      append_log("连接模块节点未出现, 见 " .. link_log)
+    end
+    return false, "连接模块已加载但节点未出现"
+  end
+  fh:close()
+  return true
+end
+
 -- 图标素材投递。主包**不内嵌图标包**: 这一槽只有本应用自己的图标
 -- chaos_icon.bin(注册原生应用必用), 整份写到 /data/chaos/chaos_icon.bin。
 -- 桌面图标包由独立的图标投递包侧载上机(scripts/build_icon_pack.py + installer/icon_pack.lua),
@@ -349,7 +371,16 @@ local function stage_icons()
   exec("rm -f " .. ICON_DIR .. "/*.bin")
   local ok, err = stage_resource(ICON_RESOURCE, ICON_PATH)
   if not ok then return ok, err end
-  return stage_resource(SETTINGS_ICON_RESOURCE, SETTINGS_ICON_PATH)
+  ok, err = stage_resource(SETTINGS_ICON_RESOURCE, SETTINGS_ICON_PATH)
+  if not ok then return ok, err end
+  -- back_b.bin 是无源流沙页返回键的素材，属于可选资源：老容器/测试替身里没有它
+  -- 也照常安装，只是自绘页退回系统返回键，不能因为一张装饰图让整包装不上。
+  ok, err = stage_resource(BACK_RESOURCE, BACK_PATH)
+  if not ok and err == "cannot read " .. BACK_RESOURCE then
+    append_log("跳过返回键素材（容器未带）")
+    return true
+  end
+  return ok, err
 end
 
 local function module_loaded()
@@ -375,9 +406,7 @@ local RC_SH = RC_DIR .. "/chaos.sh"
 local RC_FETCH_SH = RC_DIR .. "/chaos-fetch.sh"
 local BOOT_FRAME = DATA_DIR .. "/boot.bin"
 local AS_LOG = DATA_DIR .. "/autostart.log"
-local FETCH_AS_LOG = DATA_DIR .. "/fetch-autostart.log"
 local SUP_LOG = DATA_DIR .. "/sup-insmod.log"
-local PLUGIN_STATE = DATA_DIR .. "/plugins.state"
 local LEGACY_FLAG = DATA_DIR .. "/autostart.on"
 local LEGACY_CHAOS_RC = DATA_DIR .. "/rc"
 local LEGACY_RC_PATH = "/data/rc"
@@ -393,122 +422,26 @@ local function write_file(path, body)
   return true
 end
 
-local function deploy_https()
-  if not resource_is_elf(CAPATCH_RESOURCE) then return false, "安装包 capatch 模块无效" end
-  local pem = io.open(PEM_RESOURCE, "rb")
-  if not pem then return false, "安装包 CA 证书缺失" end
-  local head = pem:read(1); pem:close()
-  if not head then return false, "安装包 CA 证书无效" end
-  exec("mkdir -p " .. SSL_DIR)
-  local ok, err = stage_resource(CAPATCH_RESOURCE, CAPATCH_PATH)
-  if not ok then return false, err end
-  return stage_resource(PEM_RESOURCE, PEM_PATH)
-end
-local sync_fetch_autostart, sync_chaos_autostart, load_plugins_manually
 -- 已加载的模块保持原样，仅部署下次启动的模块文件。
 -- 更新也走逐拍流水线: 模块的读写不能挤在一个定时器拍里, 否则 UI 循环
 -- 被占住、看门狗复位, 表现同样是点「运行」卡死。
-local send_settings_command
+--
+-- 安装器瘦身(见 docs/27 WP0): fetch/HTTPS/插件加载/settings 与系统更新入口注入
+-- 都已移出默认流程; launcher.cfg / settings.cfg / system_update.cfg 仍由模块
+-- 自己读取, 老用户已有的文件保持原样(不删、不改写), 故选填项目继续生效。
 local send_command
+local deploy_rc_script
 local update_pipeline = {
   { name = "1 部署模块", body = function()
       if not resource_is_elf(SUPERVISOR_RESOURCE) then return false, "安装包模块无效" end
-      if not resource_is_elf(FETCH_RESOURCE) then return false, "安装包 fetch 模块无效" end
       return stage_resource(SUPERVISOR_RESOURCE, SUPERVISOR_PATH)
   end },
-  { name = "1.5 部署fetch", body = function()
-      return stage_resource(FETCH_RESOURCE, FETCH_PATH)
-  end },
-  { name = "1.6 部署HTTPS", body = deploy_https },
-  { name = "1.7 fetch自启动", body = function() return sync_fetch_autostart() end },
-  { name = "1.8 更新Chaos自启动", body = function() return sync_chaos_autostart() end },
-  { name = "2 保存选项", body = function()
-      local ok, err = write_file(DATA_DIR .. "/settings.cfg", string.char(settings_enabled and 1 or 0))
-      if not ok then return false, err end
-      ok, err = write_file(DATA_DIR .. "/system_update.cfg", string.char(system_update_enabled and 1 or 0))
-      if not ok then return false, err end
-      return write_file(DATA_DIR .. "/launcher.cfg", string.char(launcher_enabled and 1 or 0))
-  end },
-  { name = "3 应用选项", body = function()
-      if not module_loaded() then return true end
-      if settings_enabled then
-        local sent, err = send_settings_command()
-        if not sent then return false, err end
-      end
-      if system_update_enabled then
-        local sent, err = send_command(0x45)
-        if not sent then return false, err end
-      end
-      return send_command(0x46, launcher_enabled and 1 or 0)
-  end },
-  { name = "4 加载原生插件", body = function() return load_plugins_manually() end },
+  -- 测试包在“已装 Chaos”的更新路径也要部署并当前会话加载 Link；
+  -- 否则用户只会在环境检查里看到“未加载”，因为更新流程原本不碰 Link。
+  { name = "1.1 部署连接模块(测试)", body = function() return deploy_link_test() end },
+  { name = "2 部署启动脚本", body = function() return deploy_rc_script() end },
+  { name = "2.5 加载连接模块(测试)", body = function() return load_link_test() end },
 }
-
-local function build_fetch_sh()
-  local L = {}
-  local function w(s) L[#L + 1] = s end
-  -- 特权脚本只负责网络恢复，不能把 Chaos 提前到 launcher 就绪之前。
-  w("# top")
-  w("set +e")
-  w("echo start > " .. FETCH_AS_LOG)
-  w("insmod " .. FETCH_PATH .. " tun > /data/chaos/fetch-insmod.log")
-  w("echo fetch_insmod >> " .. FETCH_AS_LOG)
-  w("insmod " .. CAPATCH_PATH .. " capatch > /data/chaos/capatch-insmod.log")
-  w("echo capatch_insmod >> " .. FETCH_AS_LOG)
-  for level = 1, 4 do
-    w("echo " .. level .. " > /dev/tunentry")
-    w("cat /dev/tunsvc > /dev/null")
-    w("echo fetch_arm" .. level .. " >> " .. FETCH_AS_LOG)
-  end
-  w("echo done >> " .. FETCH_AS_LOG)
-  return table.concat(L, "\n") .. "\n"
-end
-
-local function plugin_paths(slot)
-  local dir = DATA_DIR .. "/plugins/" .. string.format("%02d", slot + 1)
-  local index = string.format("%02d", slot)
-  return dir .. "/plugin.ko", dir .. "/insmod.log", "p" .. index,
-    "/dev/chaos_plugin_" .. index, dir .. "/plugin.cfg", dir .. "/disabled"
-end
-
-local function append_plugin_memory(w, phase)
-  w("echo memory." .. phase .. " >> " .. PLUGIN_STATE)
-  -- 043 的 free 读取 /proc/meminfo；保留固件给出的堆名称和原始数值。
-  w("if free >> " .. PLUGIN_STATE)
-  w("then")
-  w("  echo memory.ok >> " .. PLUGIN_STATE)
-  w("else")
-  w("  echo memory.unavailable >> " .. PLUGIN_STATE)
-  w("fi")
-end
-
-local function append_plugin_loads(w)
-  w("echo start > " .. PLUGIN_STATE)
-  w("echo source=boot >> " .. PLUGIN_STATE)
-  append_plugin_memory(w, "before")
-  for slot = 0, 31 do
-    local ko, log, tag, _, _, disabled = plugin_paths(slot)
-    -- 043 的 test -f 要求 S_IFREG，test -s 会检查实际文件长度。
-    w("if test -s " .. ko)
-    w("then")
-    w("  if test -s " .. disabled)
-    w("  then")
-    w("    echo " .. tag .. "=disabled >> " .. PLUGIN_STATE)
-    w("  else")
-    w("    if insmod " .. ko .. " chaos_" .. tag .. " > " .. log)
-    w("    then")
-    w("      echo insmod=ok >> " .. log)
-    w("      echo " .. tag .. "=ok >> " .. PLUGIN_STATE)
-    w("    else")
-    w("      echo insmod=fail >> " .. log)
-    w("      echo " .. tag .. "=fail >> " .. PLUGIN_STATE)
-    w("    fi")
-    w("  fi")
-    w("fi")
-  end
-  append_plugin_memory(w, "after")
-  w("echo done >> " .. PLUGIN_STATE)
-end
 
 local function build_chaos_sh()
   local L = {}
@@ -518,7 +451,8 @@ local function build_chaos_sh()
   w("echo start > " .. AS_LOG)
   w("insmod " .. SUPERVISOR_PATH .. " chaos_sup > " .. SUP_LOG)
   w("echo insmod >> " .. AS_LOG)
-  append_plugin_loads(w)
+  -- 插件不再由 shell 逐个 insmod：chaos_sup 启动后会扫描插件目录并加载。
+  -- 旧的 32 槽 test/if 循环在这版固件上会重复执行成功/失败分支。
   w("dd if=" .. DEVICE_PATH .. " of=" .. DATA_DIR .. "/stage1.bin bs="
     .. STATUS_SIZE .. " count=1 conv=notrunc")
   w("dd if=" .. BOOT_FRAME .. " of=" .. DEVICE_PATH .. " bs=16 count=1 conv=notrunc")
@@ -527,87 +461,6 @@ local function build_chaos_sh()
     .. STATUS_SIZE .. " count=1 conv=notrunc")
   w("echo done >> " .. AS_LOG)
   return table.concat(L, "\n") .. "\n"
-end
-
-sync_chaos_autostart = function()
-  if read_all(RC_SH) == nil then return true end
-  return write_file(RC_SH, build_chaos_sh())
-end
-
-local function plugin_node_ready(path)
-  local f = io.open(path, "rb")
-  if not f then return false end
-  f:close()
-  return true
-end
-
-local function named_plugin_node(cfg)
-  local f = io.open(cfg, "rb")
-  if not f then return nil end
-  local text = f:read(512) or ""
-  f:close()
-  local id = ("\n" .. text):match("\nid=([a-z][a-z0-9%-]*)\n")
-  if id and #id <= 32 then return "/dev/chaos_plugin_id_" .. id end
-end
-
-local function plugin_disabled(path)
-  local f = io.open(path, "rb")
-  if not f then return false end
-  local flag = f:read(1)
-  f:close()
-  return flag ~= nil and flag ~= ""
-end
-
-local function plugin_memory_snapshot(phase)
-  local label = "memory." .. phase .. "\n"
-  local f = io.open("/proc/meminfo", "rb")
-  if not f then return label .. "memory.unavailable" end
-  local data = f:read(1025)
-  f:close()
-  if not data or #data == 0 then return label .. "memory.unavailable" end
-  if #data > 1024 then
-    return label .. data:sub(1, 1024) .. "\nmemory.truncated"
-  end
-  return label .. data:gsub("\n$", "") .. "\nmemory.ok"
-end
-
-load_plugins_manually = function()
-  local lines = { "start", "source=manual", plugin_memory_snapshot("before") }
-  local candidates = 0
-  local ok, err = write_file(PLUGIN_STATE, table.concat(lines, "\n") .. "\n")
-  if not ok then append_log(err) end
-  for slot = 0, 31 do
-    local ko, log, tag, node, cfg, disabled = plugin_paths(slot)
-    local valid, reason = resource_is_elf(ko)
-    if valid and plugin_disabled(disabled) then
-      lines[#lines + 1] = tag .. "=disabled"
-    elseif valid then
-      candidates = candidates + 1
-      local result = "already-loaded"
-      local named = named_plugin_node(cfg)
-      local function loaded_node()
-        return (named and plugin_node_ready(named)) or plugin_node_ready(node)
-      end
-      if not loaded_node() then
-        -- 使用与 Chaos 主模块相同的单条 insmod 调用，绕开 shell 的文件类型判断。
-        local loaded = exec("insmod " .. ko .. " chaos_" .. tag .. " > " .. log)
-        if not loaded then result = "fail"
-        elseif loaded_node() then result = "ok"
-        else result = "no-node" end
-      end
-      lines[#lines + 1] = tag .. "=" .. result
-      -- 让 UI 在加载多个模块时有机会处理下一次定时器事件。
-      cooperate()
-    elseif reason == "invalid-elf" then
-      lines[#lines + 1] = tag .. "=" .. reason
-    end
-  end
-  lines[#lines + 1] = "candidates=" .. candidates
-  lines[#lines + 1] = plugin_memory_snapshot("after")
-  lines[#lines + 1] = "done"
-  ok, err = write_file(PLUGIN_STATE, table.concat(lines, "\n") .. "\n")
-  if not ok then append_log(err) end
-  return true
 end
 
 local function build_boot_frame()
@@ -662,66 +515,68 @@ local function legacy_cleanup()
   return remove_file(LEGACY_CHAOS_RC)
 end
 
-sync_fetch_autostart = function()
-  if fetch_enabled then
-    local ready, why = rc_dir_ready()
-    if not ready then return false, why end
-    local ok, err = write_file(RC_FETCH_SH, build_fetch_sh())
-    if not ok then return false, err end
-  else
-    local ok, err = remove_file(RC_FETCH_SH)
-    if not ok then return false, err end
-  end
-  local ok, err = write_file(FETCH_CONFIG, string.char(fetch_enabled and 1 or 0))
-  if ok then append_log(fetch_enabled and "fetch自启动已开启，重启后生效" or "fetch自启动已关闭，已加载模块重启后停用") end
-  return ok, err
-end
-
-local function autostart_install()
-  local ready, why = rc_dir_ready()
-  if not ready then return false, why end
-  -- 资源部署失败时不留下指向未完成安装的 Chaos 开机入口。
-  local removed, reason = remove_file(RC_SH)
-  if not removed then return false, reason end
-  for _, path in ipairs({ DATA_DIR, FONT_DIR, ICON_DIR, SSL_DIR }) do
-    exec("mkdir -p " .. path)
-    local ok, err = directory_writable(path)
-    if not ok then return false, "目录不可写 " .. path .. ": " .. tostring(err) end
-  end
-  local resources = {
-    { SUPERVISOR_RESOURCE, SUPERVISOR_PATH }, { FETCH_RESOURCE, FETCH_PATH },
-    { ICON_RESOURCE, ICON_PATH }, { SETTINGS_ICON_RESOURCE, SETTINGS_ICON_PATH },
-  }
-  for _, resource in ipairs(resources) do
-    local ok, err = stage_resource(resource[1], resource[2])
-    if not ok then return false, err end
-  end
-  local ok, err = deploy_https()
-  if not ok then return false, err end
-  ok, err = write_file(BOOT_FRAME, build_boot_frame())
-  if not ok then return false, err end
+-- 启动脚本: 安装器只负责"把脚本放进 /data/rc.d/", 不做启用/停用/删除。
+-- 启停由外部自启动管理器表盘负责(只有二进制 .face, 没有源码, 也读不到它的状态)。
+-- 安全策略: 脚本存在就一律不动 —— 管理器可能把"停用"记在脚本之外, 覆盖脚本
+-- 尤其是改写内容, 可能让它按新条目重新启用。只有缺失时才补。
+-- 内容过期时由用户显式点"修复启动脚本", 不在安装/升级里自动覆盖。
+local function write_rc_script()
+  local ok, err = write_file(BOOT_FRAME, build_boot_frame())
+  if not ok then return false, "boot frame 写入失败: " .. tostring(err) end
   ok, err = legacy_cleanup()
   if not ok then return false, err end
   ok, err = write_file(RC_SH, build_chaos_sh())
-  if not ok then return false, err end
-  return sync_fetch_autostart()
+  if not ok then return false, "启动脚本写入失败: " .. tostring(err) end
+  return true
 end
-local function autostart_remove()
+
+-- 缺失才部署; 已存在(无论内容)都不碰, 也不碰 boot frame。
+deploy_rc_script = function()
+  if read_all(RC_SH) ~= nil then
+    append_log("启动脚本已存在，保持原样")
+    return true
+  end
+  local ready, why = rc_dir_ready()
+  if not ready then
+    -- 自启动是外部能力: 没装管理器不该让整个安装失败, 只提示。
+    append_log("启动脚本未部署: " .. why)
+    set_status("启动脚本未部署: " .. why, V_WARN)
+    return true
+  end
+  local ok, err = write_rc_script()
+  if not ok then return false, err end
+  append_log("已部署启动脚本 /data/rc.d/chaos.sh")
+  return true
+end
+
+-- 显式修复(按钮触发): 只在用户要求时重写内容。
+local function repair_rc_script()
+  local ready, why = rc_dir_ready()
+  if not ready then return false, why end
+  local ok, err = write_rc_script()
+  if not ok then return false, err end
+  append_log("启动脚本已重写")
+  return true
+end
+
+-- 只读判定: 脚本在不在、内容是不是本版; 不读也不写管理器的启停状态。
+local function rc_script_state()
+  local raw = read_all(RC_SH)
+  if raw == nil then return "missing" end
+  if raw == build_chaos_sh() then return "deployed" end
+  return "stale"
+end
+
+-- 只给"清除重置"用: 用户明确要求清空 Chaos 安装产物时才删脚本。
+local function clear_boot_script()
   local ok, err = remove_file(RC_SH)
   if not ok then return false, err end
   ok, err = remove_file(BOOT_FRAME)
   if not ok then return false, err end
+  -- 旧版 fetch 开机脚本是早期安装产物, 一起清掉(不是用户数据)。
+  ok, err = remove_file(RC_FETCH_SH)
+  if not ok then return false, err end
   return legacy_cleanup()
-end
-local function autostart_registered()
-  return read_all(RC_SH) == build_chaos_sh()
-    and read_all(BOOT_FRAME) == build_boot_frame()
-end
-local function autostart_state_text()
-  if autostart_registered() then
-    return "已注册，开关在管理器"
-  end
-  return "尚未注册自启动"
 end
 
 local function status_words(raw)
@@ -758,16 +613,66 @@ local function read_status()
   }
 end
 
--- 命令帧: magic | cmd | arg0 | arg1(默认 0)，与 chaos_sup 的 fops 写入口对齐
-send_settings_command = function()
-  local frame = u32le(0x53505331) .. u32le(0x5351001B) .. u32le(0x04350901) .. u32le(0)
-  local fh = io.open(DEVICE_PATH, "wb")
-  if not fh then return false, "设备打不开" end
-  local ok, result = pcall(fh.write, fh, frame)
-  local closed, close_result = pcall(fh.close, fh)
-  if not ok or result == false or not closed or close_result == false then return false, "settings 命令写入失败" end
-  return true
+-- ===== 环境检查(只读) =====
+-- 只读 /dev/chaos、/dev/chaos_link、/data/rc.d/chaos.sh 与启动脚本写的开机日志,
+-- 不写任何状态; 唯一会写的是"修复启动脚本"这个显式按钮动作。
+local function chaos_text()
+  local fh = io.open(DEVICE_PATH, "rb")
+  if not fh then return "Chaos 模块: 未加载" end
+  local raw = fh:read(STATUS_SIZE)
+  fh:close()
+  local words = status_words(raw)
+  if not words or #words < 8 or words[1] ~= STATUS_MAGIC then
+    return "Chaos 模块: 状态异常"
+  end
+  if words[4] ~= STATUS_VERSION then return "Chaos 模块: 版本不匹配" end
+  -- 状态块 Lua 词 4 = 协议版本(0x43485302 = "CHS2"), 低位就是显示的版本号;
+  -- 模块的语义版本在容器头与关于页, 状态块里没有, 不要在这里编一个。
+  return "Chaos 模块: 正常 CHS" .. (words[4] % 0x100)
 end
+
+local function link_text()
+  local fh = io.open(LINK_DEVICE_PATH, "rb")
+  if not fh then
+    if read_all(LINK_PATH) ~= nil then return "连接模块: 已部署未加载" end
+    return "连接模块: 未加载"
+  end
+  local raw = fh:read(STATUS_SIZE)
+  fh:close()
+  local words = status_words(raw)
+  -- CLNK magic; 状态块字段见 supervisor/link/link_status.h。
+  if not words or #words < 9 or words[1] ~= 0x4B4E4C43 then
+    return "连接模块: 已加载(状态异常)"
+  end
+  local bt = words[5]  -- offset 0x10 bt_state
+  local err = words[6] -- offset 0x14 last_error
+  local bt_text = ({ [0] = "未启动", [1] = "创建中", [2] = "正常", [3] = "失败", [4] = "不支持" })[bt] or tostring(bt)
+  if bt == 3 then return "连接模块: BT " .. bt_text .. " (" .. tostring(err) .. ")" end
+  return "连接模块: BT " .. bt_text
+end
+
+-- 启动脚本自己往 autostart.log 写 start/insmod/boot_cmd_sent/done;
+-- 最后一行的落点就是"上次启动"的结果。只读, 没有日志就如实说无记录。
+local function last_boot_text()
+  local raw = read_all(AS_LOG, "r")
+  if type(raw) ~= "string" or #raw == 0 then return "上次启动: 无记录" end
+  if raw:find("done", 1, true) then return "上次启动: 成功" end
+  if raw:find("insmod", 1, true) then return "上次启动: 加载后中断" end
+  return "上次启动: 未完成"
+end
+
+local function rc_script_text()
+  local state = rc_script_state()
+  if state == "deployed" then return "启动脚本: 已部署，开关在管理器" end
+  if state == "stale" then return "启动脚本: 内容过期，开关在管理器" end
+  return "启动脚本: 缺失，开关在管理器"
+end
+
+local function check_text()
+  return table.concat({ chaos_text(), link_text(), rc_script_text(), last_boot_text() }, "\n")
+end
+
+-- 命令帧: magic | cmd | arg0 | arg1(默认 0)，与 chaos_sup 的 fops 写入口对齐
 send_command = function(arg0, arg1)
   local frame = u32le(CMD_MAGIC) .. u32le(CMD_INSTALL) .. u32le(arg0) .. u32le(arg1 or 0)
   local fh = io.open(DEVICE_PATH, "wb")
@@ -791,52 +696,32 @@ local function install_step(arg0)
       st.dbg_lookup or 0, st.dbg_register or 0, st.dbg_verify or 0, st.step or -1)
 end
 
-local FETCH_BUILD = "v108-20261024-dbg-flag"
-local function fetch_state()
-  local status = read_all("/dev/tunentry", "r")
-  local running = type(status) == "string" and status:match("mt_build=([^%s]+)") or nil
-  local armed = type(status) == "string" and status:find("mt_armed=1", 1, true) ~= nil
-  local cap_status = read_all("/dev/capatch", "r")
-  local https_ok = type(cap_status) == "string" and cap_status:find("pret=0", 1, true) ~= nil
-  return running, armed, https_ok
-end
-
-local function ensure_fetch()
-  if not fetch_enabled then append_log("fetch自启动关闭，跳过加载检查"); return true end
-  -- 仅在下一次开机由脚本早期加载；安装器不在当前会话补 insmod。
-  local running, armed, https_ok = fetch_state()
-  if running == FETCH_BUILD and armed and https_ok then return true end
-  fetch_reboot_needed = true
-  local reason = not running and "fetch尚未加载" or running ~= FETCH_BUILD and "fetch版本待更新"
-    or not armed and "fetch早期布防待完成" or "HTTPS注入待完成"
-  set_status(reason .. "，重启后生效", V_WARN)
-  return true
-end
 -- 安装流水线: 每步一个 timer 拍(步骤之间让 miwear 的事件循环转一圈)。
+-- 安装器只做: 部署模块/图标/字体占位、部署启动脚本(缺失时)、当前会话加载、
+-- 注册桌面入口、体检、修复、回退、清除。自启动开关在自启动管理器。
+-- fetch/HTTPS 部署、原生插件加载、settings/系统更新入口注入都移出了默认流程
+-- (见 docs/27 WP0); 已有配置文件和已装模块保持原样, 不在这里删。
 local pipeline = {
   { name = "1 部署模块",     body = function() return stage_resource(SUPERVISOR_RESOURCE, SUPERVISOR_PATH) end },
-  { name = "1.5 部署fetch", body = function() return stage_resource(FETCH_RESOURCE, FETCH_PATH) end },
-  { name = "1.6 部署HTTPS", body = deploy_https },
-  { name = "1.7 fetch自启动", body = function() return sync_fetch_autostart() end },
+  { name = "1.1 部署连接模块(测试)", body = function() return deploy_link_test() end },
+  { name = "1.2 部署启动脚本", body = function() return deploy_rc_script() end },
   { name = "2 部署应用图标", body = stage_icons },
   { name = "2.5 部署字体",   body = stage_fonts },
   { name = "3 检查旧模块", body = function()
       if module_loaded() then return false, "旧模块还在, 请重启" end
       return true
   end },
-  -- 无自启动时跳过 fetch；有自启动时只验证早期加载结果，然后继续注入 Chaos。
-  { name = "3.1 检查/跳过fetch", body = ensure_fetch },
   { name = "4 加载Chaos本体", body = function()
       if not exec(string.format("insmod %s chaos_sup > %s", quote_arg(SUPERVISOR_PATH), SUP_LOG)) then
         return false, "Chaos insmod 失败"
       end
       return true
   end },
+  { name = "4.05 加载连接模块(测试)", body = function() return load_link_test() end },
   { name = "4.1 检查设备", body = function()
       if not module_loaded() then return false, "/dev/chaos 不存在" end
       return true
   end },
-  { name = "4.15 加载原生插件", body = load_plugins_manually },
   { name = "4.2 设置语言", body = function()
       -- 一个语言属性都没读到 => 无法判断, 按中文装
       if not lang_seen then
@@ -851,28 +736,7 @@ local pipeline = {
       return install_step(0x19)
   end },
   { name = "5 恢复占位", body = function() return install_step(0x0A) end },
-  { name = "5.5 应用列表选项", body = function()
-      local ok, err = write_file(DATA_DIR .. "/launcher.cfg",
-          string.char(launcher_enabled and 1 or 0))
-      if not ok then return false, "无法保存应用列表选项: " .. tostring(err) end
-      -- 注册前把选项交给原生侧；关闭时仍注册 Chaos，但不加入 Launcher。
-      return send_command(0x46, launcher_enabled and 1 or 0)
-  end },
   { name = "6 注册应用", body = function() return install_step(0x13) end },
-  { name = "6.4 注入 settings", body = function()
-      local fh = io.open(DATA_DIR .. "/settings.cfg", "wb")
-      if not fh then return false, "无法保存 settings 选项" end
-      fh:write(string.char(settings_enabled and 1 or 0)); fh:close()
-      if settings_enabled then return send_settings_command() end
-      return true
-  end },
-  { name = "6.45 注入系统更新入口", body = function()
-      local ok, err = write_file(DATA_DIR .. "/system_update.cfg",
-          string.char(system_update_enabled and 1 or 0))
-      if not ok then return false, "无法保存系统更新选项: " .. tostring(err) end
-      if system_update_enabled then return send_command(0x45) end
-      return true
-  end },
   { name = "6.5 通知系统", body = function()
       -- 直接走固件自己的 notify 完整链(0x0CA81D18 注册表查询
       -- + 0x0CA81FB9 notify_installed), 实测这一条必成。
@@ -890,21 +754,13 @@ local function stop_runner(timer, ok, message)
   timer:delete()
   if runner == timer then runner = nil end
   active_step = nil
-  if not ok and runner_mode == "fetch" then
-    fetch_enabled = read_all(FETCH_CONFIG, "rb") == string.char(1)
-  end
   set_status(message, ok and V_OK or V_ERR)
-  if runner_mode == "fetch" and settings_refresh then settings_refresh() end
 end
 
 local function run_next_step(timer)
   local item = selected_pipeline[active_index]
   if not item then
-    if runner_mode == "autostart" then
-      stop_runner(timer, true, "已注册，请到管理器重建")
-    elseif runner_mode == "fetch" then
-      stop_runner(timer, true, fetch_enabled and "fetch已开启，重启生效" or "fetch已关闭，重启生效")
-    elseif runner_mode == "update" then
+    if runner_mode == "update" then
       stop_runner(timer, true, "模块已更新，请重启")
     else
       install_step(0x22)
@@ -913,7 +769,7 @@ local function run_next_step(timer)
       if verify == 0 or verify == 0xFFFFFFFF then
         stop_runner(timer, false, "运行完成, 但注册未生效")
       else
-        stop_runner(timer, true, fetch_reboot_needed and "安装完成，fetch重启生效" or "运行完成")
+        stop_runner(timer, true, "运行完成")
       end
     end
     return
@@ -933,22 +789,9 @@ end
 
 local function start_runner(mode)
   if runner then return false, "正在运行" end
-  runner_mode = mode == true and "update" or mode or "install"
+  runner_mode = mode == true and "update" or "install"
   selected_pipeline = runner_mode == "update" and update_pipeline or pipeline
-  if runner_mode == "autostart" then
-    selected_pipeline = { { name = "部署自启动", body = autostart_install } }
-  elseif runner_mode == "fetch" then
-    selected_pipeline = {
-      { name = "准备fetch组件", body = function()
-          if not fetch_enabled then return true end
-          local ok, err = stage_resource(FETCH_RESOURCE, FETCH_PATH)
-          if not ok then return false, err end
-          return deploy_https()
-      end },
-      { name = "保存fetch自启动", body = function() return sync_fetch_autostart() end },
-    }
-  end
-  active_index = 1; active_step = nil; fetch_reboot_needed = false
+  active_index = 1; active_step = nil
   set_status("正在准备，请稍候", V_ACC)
   local timer = lvgl.Timer {
     period = 20, repeat_count = -1, paused = true,
@@ -1019,7 +862,6 @@ local function view_show(name)
     view:set { align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = view == top and 0 or OFF_Y } }
   end
   log_visible = name == "log"
-  settings_visible = name == "as"
   if log_visible then refresh_log() end
 end
 
@@ -1083,30 +925,12 @@ local function make_button(parent, text, y_ofs, kind, on_clicked, height)
   return b, button_label
 end
 
--- 注入设置页: 自启动(装/删)、settings 入口与系统更新页入口。
--- 两个入口的选择在运行/更新模块时生效，切换时先落盘，下次进页面保留选择。
-local saved_settings = read_all(DATA_DIR .. "/settings.cfg", "rb")
-settings_enabled = (saved_settings == nil) or saved_settings == string.char(1)
-local saved_system_update = read_all(DATA_DIR .. "/system_update.cfg", "rb")
-system_update_enabled = saved_system_update == string.char(1)
-local saved_launcher = read_all(DATA_DIR .. "/launcher.cfg", "rb")
-launcher_enabled = (saved_launcher == nil) or saved_launcher == string.char(1)
-fetch_enabled = read_all(FETCH_CONFIG, "rb") == string.char(1)
-local autostart_btn_label, settings_btn_label, system_update_btn_label, launcher_btn_label, fetch_btn_label
-settings_refresh = function()
-  if fetch_btn_label then fetch_btn_label:set { text = fetch_enabled and "fetch自启动：开启" or "fetch自启动：关闭" } end
-  if autostart_btn_label then
-    autostart_btn_label:set { text = autostart_registered() and "自启动：删除" or "自启动：安装" }
-  end
-  if settings_btn_label then
-    settings_btn_label:set { text = settings_enabled and "注入 settings：开启" or "注入 settings：关闭" }
-  end
-  if system_update_btn_label then
-    system_update_btn_label:set { text = system_update_enabled and "系统更新入口：开启" or "系统更新入口：关闭" }
-  end
-  if launcher_btn_label then
-    launcher_btn_label:set { text = launcher_enabled and "应用列表显示：开启" or "应用列表显示：关闭" }
-  end
+-- 环境检查页: 只读体检 + 一个显式的"修复启动脚本"。
+-- 自启动启停不在这里: 安装器只部署脚本, 开关在自启动管理器(外部表盘)。
+local check_label
+check_refresh = function(logged)
+  if check_label then check_label:set { text = check_text(), text_color = V_TXT2 } end
+  if logged then append_log("环境检查: " .. rc_script_text()) end
 end
 local run_button
 detect_language()
@@ -1163,9 +987,10 @@ restart_btn, restart_lbl = make_button(main_view, "重启", 116, "ghost", functi
   reboot_timer:resume()
 end, 56)
 
-make_button(main_view, "注入设置", -12, "ghost", function()
-  settings_refresh()
-  as_set(autostart_state_text(), V_TXT2)
+make_button(main_view, "环境检查", -12, "ghost", function()
+  if runner then set_status("运行中, 请等待", V_WARN); return end
+  check_refresh(true)
+  as_set("只读检查，不写状态", V_TXT2)
   view_show("as")
 end, 56)
 
@@ -1173,16 +998,14 @@ make_button(main_view, "清除重置", 180, "danger", function()
   if runner then set_status("运行中, 请等待", V_WARN); return end
   if not wipe_armed then wipe_armed = true; set_status("再按一次以确认清除", V_WARN); return end
   wipe_armed = false
-  local ok, err = autostart_remove()
-  if not ok then set_status(tostring(err), V_ERR); return end
-  ok, err = remove_file(RC_FETCH_SH)
+  local ok, err = clear_boot_script()
   if not ok then set_status(tostring(err), V_ERR); return end
   exec("rm -rf " .. DATA_DIR)
   set_status("已清除, 重启后重新运行", V_OK)
 end, 56)
 
 lvgl.Label(as_view, {
-  text = "注入设置",
+  text = "环境检查",
   text_color = V_TXT,
   text_font = lvgl.Font(F_BODY, 32),
   align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = -212 },
@@ -1193,69 +1016,31 @@ as_label = lvgl.Label(as_view, {
   text_font = lvgl.Font(F_BODY, 22),
   align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = -164 },
 })
+-- 四行体检结果: Chaos 模块 / 连接模块 / 启动脚本 / 上次启动。只读。
+check_label = lvgl.Label(as_view, {
+  text = "",
+  text_color = V_TXT2,
+  text_font = lvgl.Font(F_BODY, 20),
+  align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = -60 },
+})
 
--- 行1: 自启动(点一下在"安装/删除"之间切换, 状态写在按钮文字上)
-local autostart_button, autostart_lbl = make_button(as_view, "自启动：安装", -96, "ghost", function()
+-- 唯一的写动作: 脚本内容过期时由用户显式修复; 安装/升级不会自动覆盖。
+make_button(as_view, "修复启动脚本", 96, "ghost", function()
   if runner then as_set("正在运行, 请等待", V_WARN); return end
-  if autostart_registered() then
-    local ok, err = autostart_remove()
-    if not ok then as_set("失败: " .. tostring(err), V_ERR); return end
-    as_set("已删除，请到管理器重建", V_WARN)
-  else
-    local ok, err = start_runner("autostart")
-    if not ok then as_set(tostring(err), V_ERR); return end
-    view_show("main")
+  local ok, err = repair_rc_script()
+  if not ok then
+    as_set("修复失败: " .. tostring(err), V_ERR)
+    check_refresh()
+    return
   end
-  settings_refresh()
+  as_set("启动脚本已重写", V_OK)
+  check_refresh()
 end, 48)
-autostart_btn_label = autostart_lbl
 
--- 行2: 是否注入 settings(运行/更新模块时生效)
-local settings_button, settings_lbl = make_button(as_view, "注入 settings：开启", -40, "ghost", function()
-  if runner or started_once then as_set("请在运行前选择", V_WARN); return end
-  settings_enabled = not settings_enabled
-  local ok, err = write_file(DATA_DIR .. "/settings.cfg", string.char(settings_enabled and 1 or 0))
-  if not ok then as_set("保存失败: " .. tostring(err), V_ERR); return end
-  settings_refresh()
-  as_set(settings_enabled and "运行时注入 settings" or "运行时跳过 settings", V_TXT2)
-end, 48)
-settings_btn_label = settings_lbl
-
--- 行3: 是否在“设置 → 我的设备 → 系统更新”中追加 Chaos 入口。
-local system_update_button, system_update_lbl = make_button(as_view, "系统更新入口：关闭", 16, "ghost", function()
-  if runner or started_once then as_set("请在运行前选择", V_WARN); return end
-  system_update_enabled = not system_update_enabled
-  local ok, err = write_file(DATA_DIR .. "/system_update.cfg", string.char(system_update_enabled and 1 or 0))
-  if not ok then as_set("保存失败: " .. tostring(err), V_ERR); return end
-  settings_refresh()
-  as_set(system_update_enabled and "运行时注入系统更新入口" or "运行时跳过系统更新入口", V_TXT2)
-end, 48)
-system_update_btn_label = system_update_lbl
-
--- 行4: 是否在系统应用列表中显示 Chaos；默认开启并持久化。
-local launcher_button, launcher_lbl = make_button(as_view, "应用列表显示：开启", 72, "ghost", function()
-  if runner or started_once then as_set("请在运行前选择", V_WARN); return end
-  launcher_enabled = not launcher_enabled
-  local ok, err = write_file(DATA_DIR .. "/launcher.cfg", string.char(launcher_enabled and 1 or 0))
-  if not ok then as_set("保存失败: " .. tostring(err), V_ERR); return end
-  settings_refresh()
-  as_set(launcher_enabled and "运行时显示应用列表入口" or "运行时跳过应用列表入口", V_TXT2)
-end, 48)
-launcher_btn_label = launcher_lbl
-
-local fetch_button, fetch_lbl = make_button(as_view, "fetch自启动：关闭", 128, "ghost", function()
-  if runner then as_set("正在运行，请等待", V_WARN); return end
-  fetch_enabled = not fetch_enabled
-  local ok, err = start_runner("fetch")
-  if not ok then fetch_enabled = not fetch_enabled; as_set(tostring(err), V_ERR); return end
-  settings_refresh()
-end, 48)
-fetch_btn_label = fetch_lbl
-
-settings_refresh()
+check_refresh()
 
 make_button(as_view, "< 返回", 184, "ghost", function()
-  as_set(autostart_state_text(), V_TXT2)
+  as_set(rc_script_text(), V_TXT2)
   view_show("main")
 end, 56)
 

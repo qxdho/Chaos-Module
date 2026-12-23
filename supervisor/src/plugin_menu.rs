@@ -78,7 +78,7 @@ pub(crate) unsafe fn refresh_entries() {
 /// 下面这条注释说明约定，真正的断言在 `tools/test_plugin.py` 里
 /// （`plugin_host_harness.rs` 直接数 `SETTINGS_ROWS` 源码）：往设置页加行
 /// 而忘了同步这个常量，CI 会失败，而不是等用户装了插件发现入口不见了。
-pub(crate) const SETTINGS_SLOT_BASE: usize = 14;
+pub(crate) const SETTINGS_SLOT_BASE: usize = 15;
 
 /// 插件入口还能用几个槽。
 pub(crate) const fn slot_budget() -> usize {

@@ -296,6 +296,12 @@ def stage_installer(repo: Path, stage: Path, assets: Path) -> list[dict]:
         ("lxgw.ttf", font),
         ("THIRD-PARTY-NETWORK.txt", assets.parent / "THIRD-PARTY-NETWORK.txt"),
     ]
+    # 可选素材：有就带上，没有不影响容器结构（安装器按存在性跳过）。
+    if (assets / "back_b.bin").is_file():
+        sources.append(("back_b.bin", assets / "back_b.bin"))
+    # 可选 Link stage1 测试资源：只有 --link-stage1 构建会放入该文件。
+    if (assets / "chaos_link.bin").is_file():
+        sources.append(("chaos_link.bin", assets / "chaos_link.bin"))
     out = []
     for name, path in sources:
         if not path.is_file():
@@ -352,6 +358,12 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=None, help="容器输出路径，默认 dist/<目标>/chaos-installer-<目标>.bin")
     ap.add_argument("--skip-ko", action="store_true", help="复用目标目录下已核验身份的 chaos_sup.ko")
     ap.add_argument("--skip-fetch", action="store_true", help="复用目标目录下已核验身份的 fetch/capatch")
+    ap.add_argument("--link-stage1", action="store_true",
+                    help="测试包：把 dist/<target>/link/chaos_link-stage1.ko 放进容器并当前会话加载")
+    ap.add_argument("--link-stage2", action="store_true",
+                    help="测试包：stage2（SPP register/server start），文件与加载方式同 stage1")
+    ap.add_argument("--link-stage3", action="store_true",
+                    help="测试包：stage3（pipe + 最小 CCN1 HELLO/PING），文件与加载方式同 stage1")
     ap.add_argument("--no-container", action="store_true")
     ap.add_argument("--no-icons", action="store_true")
     ap.add_argument("--id", default=DEFAULT_ID)
@@ -359,6 +371,9 @@ def main() -> int:
     ap.add_argument("--style", default=DEFAULT_NAME)
     ap.add_argument("--preview", type=Path, default=None, help="预览块，默认自动生成 dist/preview.bin")
     args = ap.parse_args()
+    if sum(bool(x) for x in (args.link_stage1, args.link_stage2, args.link_stage3)) > 1:
+        ap.error("--link-stage1/2/3 只能选一个")
+    link_stage = 3 if args.link_stage3 else (2 if args.link_stage2 else (1 if args.link_stage1 else 0))
 
     repo = args.repo.expanduser().resolve()
     icon_python = None if args.no_icons else find_icon_python(repo)
@@ -370,6 +385,22 @@ def main() -> int:
     stage = dist / "stage"
     assets.mkdir(parents=True, exist_ok=True)
     stage.mkdir(parents=True, exist_ok=True)
+    # 可选测试资源必须在每次构建时显式决定，避免上一次测试包留下的
+    # chaos_link.bin 被正式包静默带进去。
+    link_asset = assets / "chaos_link.bin"
+    if link_stage:
+        link_src = dist / "link" / f"chaos_link-stage{link_stage}.ko"
+        if not link_src.is_file():
+            # 兼容已经按旧位置手工编过的测试模块；源码目录不再作为默认输出。
+            legacy = repo / "supervisor" / "link" / "build" / f"chaos_link-stage{link_stage}.ko"
+            if legacy.is_file():
+                link_src = legacy
+            else:
+                raise RuntimeError(f"--link-stage{link_stage} 但缺少 {link_src}")
+        shutil.copyfile(link_src, link_asset)
+        print(f"link stage{link_stage}: {link_src} ({link_src.stat().st_size} bytes)")
+    elif link_asset.is_file():
+        link_asset.unlink()
     build_time = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
     if args.skip_ko:
         validate_cached(dist, target, ('chaos_sup.ko',))
@@ -402,6 +433,11 @@ def main() -> int:
     shutil.copyfile(fetch, assets / "fetch-module.bin")
     shutil.copyfile(capatch, assets / "capatch.bin")
     shutil.copyfile(repo / "chaos-fetch" / "assets" / "ca.pem", assets / "ca.pem")
+    # back_b.bin 是无源流沙页/安装器返回键的素材：仓库里在 installer/ 下，缺失时
+    # 不当作致命错误（测试用的最小仓库没有这个文件，安装器会退回纯文字返回键）。
+    back_src = repo / "installer" / "back_b.bin"
+    if back_src.is_file():
+        shutil.copyfile(back_src, assets / "back_b.bin")
     print(f"fetch: {fetch} ({fetch.stat().st_size} bytes)")
     print(f"capatch: {capatch} ({capatch.stat().st_size} bytes)")
     record_artifacts(dist, target)
@@ -427,11 +463,12 @@ def main() -> int:
     preview = prepare_preview(repo, dist, args.preview, icon_python)
     # 产物名保持短: chaos-installer-<目标>.bin。目标串里已含机型与固件,
     # 版本号在容器头(p67_pack.VERSION)与 build-report.json 里, 文件名不再重复。
-    out = args.out or dist / f"chaos-installer-{target['id']}.bin"
+    suffix = f"-link-stage{link_stage}" if link_stage else ""
+    out = args.out or dist / f"chaos-installer-{target['id']}{suffix}.bin"
     # 应用列表里显示的容器名保持简短: "Chaos 安装器 <机型> <固件>"。
     # 版本号只在容器头(p67_pack.VERSION)与关于页上, 名字里再塞一遍会挤成
     # 很长的安装器名，列表里既难读也难认。
-    display_name = f"{args.name} {target['model']} {target['version']}"
+    display_name = f"{args.name} {target['model']} {target['version']}{suffix}"
     info = build_container(repo, out, preview, stage, assets, args.id, display_name, args.style)
     print(f"容器: {out} ({info['size']} bytes)")
     for name, size in info["blocks"]:

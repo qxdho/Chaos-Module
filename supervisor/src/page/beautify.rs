@@ -58,6 +58,8 @@ static BEAUTIFY_ROWS: &[RowModel] = &[
     RowModel::nav("更换字体\0".as_bytes(), Pid::FontList as u32),
     RowModel::nav("桌面图标\0".as_bytes(), Pid::IconSub as u32),
     RowModel::nav("应用列表设置\0".as_bytes(), Pid::AppList as u32),
+    RowModel::action("立即恢复系统字体\0".as_bytes(), restore_font_now, 0, None),
+    RowModel::note("把 Chaos 改过的字体还原成固件原版：撤销 hot 替换、清掉选中的字体、重新指向系统 MiSans。点完等 1~2 秒生效，不用重启。\0".as_bytes()),
     RowModel::section("模糊与背景\0".as_bytes()),
     RowModel::nav("系统模糊\0".as_bytes(), Pid::Blur as u32),
     RowModel::nav("模糊区域\0".as_bytes(), Pid::BlurZone as u32),
@@ -65,6 +67,21 @@ static BEAUTIFY_ROWS: &[RowModel] = &[
     RowModel::toggle("重启恢复字体和图标\0".as_bytes(), &RESTORE_FONT_DEF),
     RowModel::toggle("重启恢复模糊\0".as_bytes(), &RESTORE_BLUR_DEF),
 ];
+
+/// 「立即恢复系统字体」—— 字体层的自救入口。
+///
+/// 用户担心某次操作把系统字体弄坏了、而"选官方字体"那条路要等退出应用才生效，
+/// 这个入口点了就立刻排队执行。三步缺一不可:
+///   1. `font_hot::revert_all()`：把原地热替换过的 wrapper/记录写回替换前的快照；
+///   2. `font_apply::clear_live()`：清掉"当前在用字体"，开机自动应用不再套用自定义字体；
+///   3. `font_apply::request_revert()`：排一次恢复队列，132 条样式逐条重新指向系统
+///      MiSans（分拍跑，1~2 秒）。
+/// 不在点击回调里直接建脸 —— 那会拖住固件的事件派发链（见 request_revert 的注释）。
+unsafe fn restore_font_now() {
+    crate::font_hot::revert_all();
+    crate::font_apply::clear_live();
+    crate::font_apply::request_revert();
+}
 
 impl MenuSpec for BeautifyPage {
     fn rows(&self) -> &'static [RowModel] { BEAUTIFY_ROWS }

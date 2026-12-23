@@ -792,6 +792,16 @@ unsafe fn fa_face_of(name: *const u8, size: u32) -> u32 {
     ok
 }
 
+/// 给自绘页面用的共享 face: 同 (名字,字号) 全进程只建一次。
+///
+/// 必须走这张台账, 不能直接 `fw_api::fw_mfont_create_named` —— 那个入口**每次调用
+/// 都会新分配一块 0x28B 拷贝块并重开一次字体文件**, 自绘页每次 render 建 3~4 张,
+/// 来回进出几十次就是一块不可回收的洞 + 一堆 FreeType 句柄, 表现是"用一阵子文字
+/// 变糊/变乱/不画"。台账同时替我们缓存失败结果(失败返回 0, 由调用方退回系统样式)。
+pub(crate) unsafe fn shared_face(name: *const u8, size: u32) -> u32 {
+    fa_face_of(name, size)
+}
+
 // ===== 台账访问器(font_hot 探针/热替换用) =====
 
 /// 台账条数

@@ -4,7 +4,7 @@
 
 ## 本地目录与远端
 
-当前工作区统一在 `Chaos-Module-master` 修改、测试和构建。`fork-publish` 是历史副本，不再用于开发或复制覆盖。工具与交付备份放在仓库外，构建输出留在被忽略的 `dist/`、`target/` 等目录。
+当前工作区统一在 `projects/Chaos-Module` 修改、测试和构建。历史副本已清理；工具与交付备份放在仓库外，构建输出留在被忽略的 `dist/`、`target/` 等目录。
 
 在该仓库目录检查：
 
@@ -14,7 +14,7 @@ git remote -v
 git branch --show-current
 ```
 
-GitHub Desktop 通过 **File → Add local repository** 选择 `Chaos-Module-master`。通过 **Repository → Repository settings → Remote** 核对主远端地址属于 `qxdho`；仓库名称相同不代表远端相同。仅当 `origin` 配置错误时修改：
+GitHub Desktop 通过 **File → Add local repository** 选择 `projects/Chaos-Module`。通过 **Repository → Repository settings → Remote** 核对主远端地址属于 `qxdho`；仓库名称相同不代表远端相同。仅当 `origin` 配置错误时修改：
 
 ```sh
 git remote set-url origin https://github.com/qxdho/Chaos-Module.git

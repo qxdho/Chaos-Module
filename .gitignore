@@ -9,6 +9,15 @@ fonts/
 *.bin
 !supervisor/assets/floating-ball/arc-masks.bin
 !supervisor/assets/floating-ball/glyphs.bin
+# 无源流沙自绘页把这几张图直接 include_bytes! 进模块, 是源码输入不是构建产物:
+# 不入库的话干净 clone 编译直接失败(缺文件)。
+!installer/back_b.bin
+!installer/more_b.bin
+!installer/info_b.bin
+!installer/sync_a.bin
+!installer/check_t.bin
+!installer/header_fade.bin
+!installer/inbox_a.bin
 # 发布产物: Alpha 版安装包放仓库根目录, 供直接下载刷机
 !/v1.2.7-Alpha-chaos-installer-10p-3.101.043.bin
 *.a

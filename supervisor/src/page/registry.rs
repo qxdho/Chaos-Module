@@ -11,7 +11,7 @@ use crate::*;
 
 // 页实例住在兄弟子模块里; 这里 use 进来, 宏行里才能写 `time::PAGE_TIMESET` 这类路径。
 use super::{app_icon, appmgr, about, beautify, capture, debug, home, keyboard, connect, connect_log, settings,
-            system, time, watchface, quickapp};
+            system, time, watchface, quickapp, quicksand};
 
 /// 一行的注册项: 页号、页名(page_goto 的解析键)、页面实例。
 /// (pid/page 两格是注册表的"自描述": 运行期走 PAGE_TABLE 与 name, 这两格给门禁与工具读。)
@@ -96,6 +96,11 @@ pub(crate) enum Pid {
     /// （插件卸载后这一页仍然要能打开、能显示剩余插件）。
     PluginList = 63,
     Logs = 64,
+    Quicksand = 65,
+    QuicksandStandard = 66,
+    QuicksandMenu = 67,
+    QuicksandAbout = 68,
+    QuicksandEmpty = 69,
 }
 
 /// 注册表: 一行 = (Pid 变体, 页名 static, 页实例)。行序就是页号, 顺序不许变。
@@ -205,4 +210,9 @@ pages! {
     ShotPreview = 62, PAGE_SHOT_PREVIEW, capture::PAGE_PREVIEW;
     PluginList = 63, PAGE_PLUGIN_LIST, super::plugin_list::PAGE;
     Logs = 64, PAGE_LOGS_MENU, settings::PAGE_LOGS;
+    Quicksand = 65, PAGE_QUICKSAND, quicksand::PAGE;
+    QuicksandStandard = 66, PAGE_QS_STANDARD, quicksand::PAGE_STANDARD;
+    QuicksandMenu = 67, PAGE_QS_MENU, quicksand::PAGE_MENU;
+    QuicksandAbout = 68, PAGE_QS_ABOUT, quicksand::PAGE_ABOUT;
+    QuicksandEmpty = 69, PAGE_QS_EMPTY, quicksand::PAGE_EMPTY;
 }

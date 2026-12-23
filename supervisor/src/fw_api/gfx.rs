@@ -24,6 +24,12 @@ pub unsafe extern "C" fn obj_set_size(obj: Obj, w: i32, h: i32) -> Obj {
     f(obj, w, h)
 }
 
+/// `lv_obj_move_to_index(obj, index)`：改变子对象前后顺序。
+pub unsafe extern "C" fn obj_move_to_index(obj: Obj, index: i32) {
+    let f: unsafe extern "C" fn(Obj, i32) = transmute(0x0C58_9551usize);
+    f(obj, index)
+}
+
 /// `lv_obj_set_scroll_dir(obj, dir)`，p67 / 3.101.043 静态核对。
 /// 壳 0x004C84C8 -> 0x1C02CBE9；镜像本体 0x0007A028 先分配 spec_attr，
 /// 再写其 +0x32 的 bits 6..9；相邻 getter 0x0007A0C0 读同一字段，默认 0xF。
@@ -146,6 +152,18 @@ pub unsafe extern "C" fn obj_add_event(obj: Obj, cb: Cb, filter: u32, udata: u32
     f(obj, cb, filter, udata)
 }
 
+/// `lv_image_create(parent)`：通用图像对象。
+pub unsafe extern "C" fn image_create(parent: Obj) -> Obj {
+    let f: unsafe extern "C" fn(Obj) -> Obj = transmute(0x1C06_CAC1usize);
+    f(parent)
+}
+
+/// `lv_image_set_src(img, src)`：src 可以是 `/resource/.../back.bin` 路径。
+pub unsafe extern "C" fn image_set_src(obj: Obj, src: Cp) {
+    let f: unsafe extern "C" fn(Obj, Cp) = transmute(0x1C06_CEB5usize);
+    f(obj, src);
+}
+
 /// `lvx_object_delete(obj)` 删除对象**及其全部子对象** 已验证
 ///
 /// 绝不能在"该对象自己"的事件回调里调用（事件派发中 → use-after-free）。
@@ -207,6 +225,12 @@ pub unsafe extern "C" fn msgbox_fill(page: Obj, kind: u32, img: u32, text: *cons
 pub unsafe extern "C" fn label_create(parent: Obj) -> Obj {
     let f: unsafe extern "C" fn(Obj) -> Obj = transmute(0x0C58_8F31usize);
     f(parent)
+}
+
+/// `lvx_label_set_long_mode(label, mode)`：0=WRAP 1=DOT 2=SCROLL 3=SCROLL_CIRCULAR 4=CLIP
+pub unsafe extern "C" fn label_set_long_mode(obj: Obj, mode: u32) {
+    let f: unsafe extern "C" fn(Obj, u32) = transmute(0x0C58_8BF9usize);
+    f(obj, mode)
 }
 
 /// `lvx_label_set_text(label, text)` 已验证

@@ -33,7 +33,7 @@ static volatile int32_t radio_error;
 static volatile uint32_t radio_error_stage;
 static void radio_fail(uint32_t stage,int32_t error){radio_error_stage=stage;radio_error=error;}
 static uint32_t radio_gap_registered;
-static volatile unsigned radio_peer_count,radio_scan_request,radio_select_request,radio_cancel_pair;
+static volatile unsigned radio_peer_count,radio_scan_request,radio_select_request,radio_cancel_pair,radio_cancel_outgoing;
 static uint32_t radio_scan_until;
 static struct radio_device {uint8_t address[6];char name[32];} radio_devices[6];
 static uint8_t radio_selected[6];
@@ -64,14 +64,21 @@ static int radio_exchange(uint32_t command,const void *data,unsigned n,void *out
     if(n)copy((uint8_t *)message+60,data,n);
     int rc=FN(0x0c3ac47du,int (*)(void *,void *,uint32_t))(radio_adapter,message,command);
     if(rc)return -618;
-    if(command==38u || command==92u){
-        /* .043 get_scan_mode returns its ENUM in reply+12, not a status.
-         * 1=connectable and 2=discoverable are both successful queries.
+    if(command==37u || command==38u || command==92u){
+        /* .043 scan-mode commands return their ENUM in reply+12, not a status.
+         * 0=not connectable, 1=connectable, 2=connectable+discoverable are all
+         * successful values; the old generic packer reported 1/2 as errors.
          * Only mode is observable; follow the stock setter's bondable=true. */
         unsigned mode=message[3]&255u;
         if(mode>2u)return -(int)mode;
-        if(!out || len!=(command==38u?2u:1u))return -22;
-        ((uint8_t *)out)[0]=(uint8_t)mode;if(command==38u)((uint8_t *)out)[1]=1;return 0;
+        if(command==38u){
+            if(!out || len!=2u)return -22;
+            ((uint8_t *)out)[0]=(uint8_t)mode;((uint8_t *)out)[1]=1;
+        } else if(command==92u){
+            if(!out || len!=1u)return -22;
+            ((uint8_t *)out)[0]=(uint8_t)mode;
+        }
+        return 0;
     }
     if(message[3]&255u)return -(int)(message[3]&255u);
     if(out&&len)copy(out,(uint8_t *)message+60,len);return 0;
@@ -85,6 +92,7 @@ static void radio_gap_device(void *cookie,const uint8_t *data){
     unlock(mask);
 }
 void chaos_connect_pair_scan(void){if(radio_active()&&!radio_outgoing){radio_scan_request=1;radio_pair_request=1;}}
+void chaos_connect_pair_cancel(void){if(radio_active()){uint32_t mask=lock();radio_cancel_outgoing=1;unlock(mask);}}
 void chaos_connect_pair_device(uint32_t index){uint32_t mask=lock();if(radio_active()&&index<radio_peer_count&&!radio_outgoing){copy(radio_selected,radio_devices[index].address,6);radio_outgoing=1;radio_select_request=1;}unlock(mask);}
 uint32_t chaos_connect_pair_name(uint32_t index,char *out,uint32_t cap){
     if(!out||!cap)return 0;uint32_t mask=lock(),n=0;
@@ -253,6 +261,18 @@ static void cc_radio_service(unsigned enabled){
     }
     uint32_t now=chaos_connect_now_ms();
     if(radio_cancel_pair){radio_cancel_pair=0;radio_restore_mode();}
+    if(radio_cancel_outgoing){
+        /* 手环主动配对时不是可发现状态。取消后清掉等待中的 bond 请求，
+         * 并在配对窗口仍有效时重新打开可发现，让用户改走手机搜索。 */
+        radio_cancel_outgoing=0;uint32_t mask=lock();
+        radio_outgoing=0;radio_bond_request=0;radio_bond_done=0;radio_bond_attempts=0;
+        radio_bond_state=radio_bond_reason=radio_bond_transport=0;radio_bond_result=0;
+        unlock(mask);radio_error=0;radio_error_stage=0;
+        if(radio_pair_until){
+            uint8_t mode[2]={2,1};int rc=radio_exchange(37,mode,2,0,0);
+            if(rc)radio_fail(6,rc);else radio_visibility_check=now;
+        }
+    }
     if(radio_pair_request){
         radio_pair_request=0;radio_error=0;radio_bonded=0;
         if(!radio_mode_saved){int rc=radio_exchange(38,0,0,radio_old_mode,2);if(rc){radio_fail(5,rc);return;}radio_mode_saved=1;}

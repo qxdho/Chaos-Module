@@ -72,7 +72,7 @@ def preview_font(size):
 # 界面骨架的两套口径, 每个数字都取自创建那块界面的 Lua(不是设计稿):
 #   installer —— chaos_installer.lua 的运行界面(main_view):
 #                 标题 32px @ y_ofs -212 / 状态卡 304x68 @ -150 (边框 #2A2A2C) /
-#                 五个按钮 304x56: 运行 @ -76(primary)、注入设置 @ -12(ghost)、
+#                 五个按钮 304x56: 运行 @ -76(primary)、环境检查 @ -12(ghost)、
 #                 安装日志 @ 52(ghost)、重启 @ 116(ghost)、清除重置 @ 180(danger)
 #   pack      —— font_pack.lua 与 icon_pack.lua 的投递界面:
 #                 标题 40px @ -170 / 状态卡 304x150 @ -20 / 单按钮 304x64 @ 110
@@ -90,7 +90,7 @@ LAYOUTS = {
 
 # 主界面五个按钮的文案与配色, 顺序与 LAYOUTS['installer']['btn_ys'] 一一对应
 # (y_ofs 从小到大 = 屏幕从上到下)。按钮增删必须两处一起改。
-INSTALLER_BUTTONS = (('运行', 'primary'), ('注入设置', 'ghost'), ('安装日志', 'ghost'),
+INSTALLER_BUTTONS = (('运行', 'primary'), ('环境检查', 'ghost'), ('安装日志', 'ghost'),
                      ('重启', 'ghost'), ('清除重置', 'danger'))
 
 # 主界面标题: 与 installer/chaos_installer.lua 一样的固定短串。

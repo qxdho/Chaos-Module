@@ -12,7 +12,7 @@ static void radio_set_system_pair_gate(unsigned value){system_gate=value;}
 static unsigned pan_connects;static uint8_t pan_target[6];
 int network_connect_address(const uint8_t *address,const char *name){assert(name&&name[0]);memcpy(pan_target,address,6);++pan_connects;return 0;}
 static int stop_error;
-static int fail_command;static unsigned scan_mode=1;
+static int fail_command;static unsigned scan_mode=1,set_mode=2;
 static void *loop_slot=(void *)0x1234;
 #define BT_LOOP ((uintptr_t)&loop_slot)
 static uint32_t lock(void){return 0;}
@@ -34,6 +34,8 @@ static int stop(void *a,void *h,uint16_t scn){(void)a;(void)h;assert(scn==19);++
 static int disconnect(void *a,void *h,const uint8_t *peer,uint16_t port){(void)a;(void)h;assert(peer[0]==1&&port>=77);return 0;}
 static int ipc(void *a,void *m,uint32_t command){assert(a==(void *)0x1111&&command<256);++commands[command];uint8_t *b=m;
     b[12]=command==(unsigned)fail_command?1:0;if(command==38){b[12]=(uint8_t)scan_mode;memset(b+60,0xcd,8);}
+    /* .043 set_scan_mode also returns the new mode in reply+12; it is not a status. */
+    if(command==37)b[12]=(uint8_t)set_mode;
     if(command==92){b[12]=(uint8_t)bond_mode;assert(b[66]==1);}
     if(command==94)assert(b[66]==1);return 0;
 }
@@ -88,9 +90,13 @@ int main(void){
     }
     unsigned modes=commands[37];scan_mode=1;chaos_connect_pair_start();step(1);now+=1001;step(1);
     assert(commands[37]>=modes+2&&radio_pair_until);now+=60000;step(1);
-    fail_command=37;chaos_connect_pair_start();step(1);
+    /* The setter's reply+12 is the new mode, so 1/2 must not be treated as errors. */
+    for(unsigned mode=1;mode<=2;++mode){set_mode=mode;chaos_connect_pair_start();step(1);
+        assert(!radio_error&&radio_pair_until);now+=60001;step(1);assert(!radio_pair_until);
+    }
+    set_mode=3;chaos_connect_pair_start();step(1);
     assert((chaos_connect_radio_status()&0x80000000u) && radio_error_stage==7);
-    fail_command=0;step(1);
+    set_mode=2;step(1);
     wanted=started=0;step(0);assert(stops==1&&!radio_server);
     radio_spp_proxy(0,device,0,79,2048,"/spp/peer");assert(!radio_path_pending);
     // Independent switch closes stream/server, cancels work and can recover.
@@ -118,7 +124,12 @@ int main(void){
     assert(radio_restart_pending&&!radio_ready);
     stop_error=0;cc_radio_tick(1);cc_radio_service(1);cc_radio_service(1);
     assert(radio_server&&radio_pair_until&&!radio_restart_pending);
-    // Disable outside this module's scan window must not cancel another scan.
+    // Cancel band-initiated pairing should keep the 60s window and restore discoverability.
+    radio_cancel_pair=0;radio_cancel_outgoing=0;
+    radio_pair_until=chaos_connect_now_ms()+60000u;radio_outgoing=1;
+    unsigned sets=commands[37];
+    chaos_connect_pair_cancel();step(1);
+    assert(!radio_outgoing&&radio_pair_until&&commands[37]>sets);    // Disable outside this module's scan window must not cancel another scan.
     radio_scan_until=0;unsigned scan_stops=commands[31];chaos_connect_radio_enable(0);cc_radio_service(0);
     assert(commands[31]==scan_stops);
     puts("Android radio: pairing window/outgoing bond, callback states, UUID, fragmented/coalesced stream, backpressure, generation, shutdown passed");

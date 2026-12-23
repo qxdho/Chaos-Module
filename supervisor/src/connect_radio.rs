@@ -11,6 +11,7 @@ extern "C" {
     fn chaos_connect_pair_start();
     fn chaos_connect_pair_scan();
     fn chaos_connect_pair_device(index:u32);
+    fn chaos_connect_pair_cancel();
     fn chaos_connect_pair_name(index:u32,out:*mut u8,capacity:u32)->u32;
     fn chaos_connect_radio_status()->u32;
     fn chaos_connect_pair_diagnostics(out:*mut u32);
@@ -25,6 +26,20 @@ pub(crate) fn ensure_worker(){
     let pid=unsafe{fw_api::nsh_spawn(b"chaos.connect\0".as_ptr(),worker,core::ptr::null_mut())};
     WORKER_ERROR.store(if pid>0{0}else{pid.min(-1)},Ordering::Release);
     if pid<=0{WORKER_STARTED.store(false,Ordering::Release);}
+}
+
+/// 蓝牙配对不依赖打开配对页：只要开关开着，维护定时器每 5 秒检查一次，
+/// 没有配对窗口/已配对/已连接时自动重新开窗。
+static mut AUTO_TICKS: u32 = 0;
+pub(crate) unsafe fn auto_pair() {
+    AUTO_TICKS = AUTO_TICKS.wrapping_add(1);
+    if AUTO_TICKS % 100 != 0 { return; }
+    load_enabled();
+    if !enabled() { return; }
+    let value = chaos_connect_radio_status();
+    if value & (2 | 4 | 8 | 16) != 0 { return; }
+    ensure_worker();
+    chaos_connect_pair_start();
 }
 static mut ENABLED_LOADED:bool=false;
 pub(crate) unsafe fn load_enabled(){
@@ -60,6 +75,7 @@ pub(crate) unsafe fn start(){
     load_enabled();ensure_worker();if enabled(){chaos_connect_pair_start();}nav_goto(Pid::ConnectPair as u32,0);
 }
 unsafe fn scan(){chaos_connect_pair_scan();}
+unsafe fn cancel_pair(){chaos_connect_pair_cancel();}
 unsafe fn status()->*const u8 {
     let value=chaos_connect_radio_status();let p=core::ptr::addr_of_mut!(STATUS).cast();let mut w=W::new(p,96);
     let error=WORKER_ERROR.load(Ordering::Acquire);
@@ -71,9 +87,9 @@ unsafe fn status()->*const u8 {
             11=>"配对确认",12=>"连接数据流",13=>"接收数据",14=>"发送数据",16=>"停止蓝牙服务",_=>"蓝牙协议"};
         w.s(stage.as_bytes()).s("错误：".as_bytes()).n(value&0xffff);
     }
-    else if value&16!=0 {w.s("正在配对，请在手机确认".as_bytes());}
+    else if value&16!=0 {w.s("手环主动配对中：请在手机确认；此时手机搜不到手环".as_bytes());}
     else if value&8!=0 {w.s("手机蓝牙已连接，等待协议授权".as_bytes());}
-    else if value&2!=0 {w.s("配对窗口已开启（60秒）".as_bytes());}
+    else if value&2!=0 {w.s("配对窗口已开启（60秒，手机可搜索）".as_bytes());}
     else if value&4!=0 {w.s("已完成配对，可在手机连接ChaosConnect".as_bytes());}
     else if value&1!=0 {w.s("服务就绪，等待已配对手机".as_bytes());}
     else {w.s("正在准备蓝牙服务".as_bytes());}w.end();p
@@ -99,6 +115,7 @@ peer!(select3,name3,3);peer!(select4,name4,4);peer!(select5,name5,5);
 static ROWS:&[RowModel]=&[
     RowModel::toggle("启用蓝牙配对\0".as_bytes(),&ENABLE_DEF),
     RowModel::action("扫描可配对手机\0".as_bytes(),scan,0,None),
+    RowModel::action("取消主动配对\0".as_bytes(),cancel_pair,0,None),
     RowModel::display_sub("蓝牙状态\0".as_bytes(),RowSub::Dyn(status)),
     RowModel::display_sub("配对诊断\0".as_bytes(),RowSub::Dyn(diagnostics)),
     RowModel{label:"设备1\0".as_bytes(),sub:RowSub::Dyn(name0),kind:RowKind::Fn(select0),trailing:0,refresh:None},
